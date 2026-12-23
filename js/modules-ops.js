@@ -622,22 +622,30 @@ window.OJ_OPS = {
         <button class="btn btn-secondary btn-sm" onclick="OJ_OPS.exportBookingsCSV()">↓ Export CSV</button>
       </div>
       ${list.length ? `<div class="table-wrap"><table class="data-table" id="bk-tbl">
-        <thead><tr><th>Booking ID</th><th>Date</th><th>Profile</th><th>Item (Qty)</th><th>Customer</th><th>Pref. Date / Loc</th><th>Status</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Booking ID</th><th>Date</th><th>Item (Qty)</th><th>Payment & Proof</th><th>Customer</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>${list.map(b => {
           const phone = String(b['Customer Phone'] || '').replace(/\D+/g, '');
           const waNum = phone.length === 10 ? '91' + phone : phone;
-          const waMsg = `Hello ${b['Customer Name']}, regarding your OJ Booking ${b['Booking ID']} for ${b['Item Title']} (Qty: ${b['Quantity']}).`;
+          const waMsg = `Hello ${b['Customer Name']}, regarding your OJ Order ${b['Booking ID']} for ${b['Item Title']} (Qty: ${b['Quantity']}).`;
+          const pv = b['Payment Verification'] || '';
+          const pvBadge = pv === 'Verified' ? 'badge-emerald' : (pv === 'Rejected' ? 'badge-rose' : (pv === 'Pending Verification' ? 'badge-amber' : ''));
+          const proofUrl = b['Payment Proof URL'] || '';
           return `<tr>
-            <td><code>${OJ_APP.esc(b['Booking ID'])}</code></td>
+            <td><code>${OJ_APP.esc(b['Booking ID'])}</code>${b['Product ID'] ? `<br><span class="text-dim" style="font-size:0.7rem;">${OJ_APP.esc(b['Product ID'])}</span>` : ''}</td>
             <td>${OJ_APP.esc(b['Booking Date'])}</td>
-            <td><strong>@${OJ_APP.esc(b['Handle'])}</strong></td>
-            <td>${OJ_APP.esc(b['Item Title'])} <span class="text-muted">×${OJ_APP.esc(b['Quantity'])}</span>${b['Notes'] ? `<br><span class="text-dim" style="font-size:0.72rem;">${OJ_APP.esc(b['Notes'])}</span>` : ''}</td>
-            <td><strong>${OJ_APP.esc(b['Customer Name'])}</strong><br><span class="text-muted">${OJ_APP.esc(b['Customer Phone'])}</span></td>
-            <td>${OJ_APP.esc(b['Preferred Date'] || '—')}<br><span class="text-muted" style="font-size:0.72rem;">${OJ_APP.esc(b['Location'] || '')}</span></td>
+            <td><strong>${OJ_APP.esc(b['Item Title'])}</strong> <span class="text-muted">×${OJ_APP.esc(b['Quantity'])}</span>${b['Selected Color'] || b['Selected Size'] ? `<br><span class="text-muted" style="font-size:0.72rem;">${OJ_APP.esc([b['Selected Color'], b['Selected Size']].filter(Boolean).join(' / '))}</span>` : ''}${b['Total Amount'] ? `<br><span class="text-emerald" style="font-size:0.76rem;font-weight:700;">₹${Number(b['Total Amount']).toLocaleString('en-IN')}</span>` : ''}${b['Notes'] ? `<br><span class="text-dim" style="font-size:0.72rem;">${OJ_APP.esc(b['Notes'])}</span>` : ''}</td>
+            <td>
+              <span style="font-size:0.78rem;display:block;">${OJ_APP.esc(b['Payment Preference'] || 'COD')}</span>
+              ${b['Payment Ref'] ? `<span class="text-muted" style="font-size:0.7rem;display:block;">Ref: <code>${OJ_APP.esc(b['Payment Ref'])}</code></span>` : ''}
+              ${pv && pv !== 'Not Required' ? `<span class="badge ${pvBadge}" style="margin-top:0.2rem;">${OJ_APP.esc(pv)}</span>` : ''}
+              ${proofUrl ? `<br>${proofUrl.startsWith('data:') ? `<button class="btn btn-ghost btn-sm" style="margin-top:0.2rem;padding:0.15rem 0.45rem;font-size:0.7rem;" onclick="OJ_OPS.viewPaymentProof('${OJ_APP.esc(b['Booking ID'])}')">View Proof</button>` : `<a class="btn btn-ghost btn-sm" style="margin-top:0.2rem;padding:0.15rem 0.45rem;font-size:0.7rem;" href="${OJ_APP.esc(proofUrl)}" target="_blank" rel="noopener">Proof ↗</a>`}` : ''}
+            </td>
+            <td><strong>${OJ_APP.esc(b['Customer Name'])}</strong><br><span class="text-muted">${OJ_APP.esc(b['Customer Phone'])}</span>${b['Location'] ? `<br><span class="text-dim" style="font-size:0.7rem;">${OJ_APP.esc(b['Location'])}</span>` : ''}</td>
             <td>${canEdit ? `<select class="form-control" style="padding:0.28rem 0.45rem;font-size:0.76rem;width:auto;" onchange="OJ_OPS.updateBookingStatus('${OJ_APP.esc(b['Booking ID'])}', this.value)">
               ${['New', 'Confirmed', 'In Progress', 'Completed', 'Cancelled'].map(s => `<option ${b['Status'] === s ? 'selected' : ''}>${s}</option>`).join('')}
             </select>` : `<span class="badge">${OJ_APP.esc(b['Status'])}</span>`}</td>
             <td class="flex gap-1 flex-wrap">
+              ${canEdit && (pv === 'Pending Verification' || pv === 'Awaiting Payment') ? `<button class="btn btn-emerald btn-sm" onclick="OJ_OPS.verifyPayment('${OJ_APP.esc(b['Booking ID'])}','Verified')">Verify Pay</button><button class="btn btn-danger btn-sm" onclick="OJ_OPS.verifyPayment('${OJ_APP.esc(b['Booking ID'])}','Rejected')">Reject</button>` : ''}
               <a class="btn btn-emerald btn-sm" href="https://wa.me/${waNum}?text=${encodeURIComponent(waMsg)}" target="_blank" rel="noopener">WhatsApp</a>
               ${!b['Invoice ID'] && canEdit ? `<button class="btn btn-primary btn-sm" onclick="OJ_OPS.confirmAndAutoInvoice('${OJ_APP.esc(b['Booking ID'])}')">Confirm + Invoice</button>` : (b['Invoice URL'] ? `<a class="btn btn-secondary btn-sm" href="${OJ_APP.esc(b['Invoice URL'])}" target="_blank" rel="noopener">PDF ↗</a>` : '')}
               ${OJ_APP.can('invoices', 'add') ? `<button class="btn btn-ghost btn-sm" onclick="OJ_OPS.convertBookingToInvoice('${OJ_APP.esc(b['Booking ID'])}')">Edit Inv</button>` : ''}
@@ -645,6 +653,31 @@ window.OJ_OPS = {
           </tr>`;
         }).join('')}</tbody>
       </table></div>` : `<div class="card empty-state"><div class="empty-icon">📋</div><h4>No customer bookings yet</h4><p>When customers tap <strong>Book / Order</strong> on any public OJ post, profile, or catalogue, their booking lands right here automatically.</p></div>`}`;
+  },
+
+  viewPaymentProof(bookingId) {
+    const b = (OJ_APP.state.workspace.bookings || []).find(x => x['Booking ID'] === bookingId);
+    if (!b || !b['Payment Proof URL']) return;
+    OJ_APP.openModal(`Payment Proof — ${bookingId}`, `
+      <div class="text-center">
+        <img src="${OJ_APP.esc(b['Payment Proof URL'])}" style="max-width:100%;max-height:60vh;border-radius:10px;border:1px solid #26262a;">
+        ${b['Payment Ref'] ? `<p class="text-muted mt-2 mb-0">Ref / UTR: <code>${OJ_APP.esc(b['Payment Ref'])}</code></p>` : ''}
+      </div>`, [
+      { label: 'Reject', className: 'btn-danger', onClick: () => { OJ_APP.closeModal(); this.verifyPayment(bookingId, 'Rejected'); } },
+      { label: 'Verify Payment', className: 'btn-emerald', onClick: () => { OJ_APP.closeModal(); this.verifyPayment(bookingId, 'Verified'); } },
+      { label: 'Close', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() }
+    ]);
+  },
+
+  async verifyPayment(bookingId, decision) {
+    OJ_APP.setLoading(true);
+    try {
+      const res = await OJ_API.call('bookings.verifyPayment', { bookingId, decision });
+      if (!res.ok) return OJ_APP.toast(res.error || 'Failed', 'error');
+      await OJ_APP.refreshWorkspace();
+      OJ_APP.toast(`Order ${bookingId} payment → ${decision}`, decision === 'Verified' ? 'success' : 'info');
+      OJ_APP.render();
+    } finally { OJ_APP.setLoading(false); }
   },
 
   async updateBookingStatus(bookingId, status) {

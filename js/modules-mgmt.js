@@ -446,34 +446,51 @@ window.OJ_MGMT = {
     const threads = {};
     msgs.forEach(m => {
       const tid = m['Thread ID'] || 'general';
-      if (!threads[tid]) threads[tid] = { threadId: tid, customerName: m['Customer Name'], customerUsername: m['Customer Username'], handle: m['Retailer Handle'], productTitle: m['Product Title'], productId: m['Product ID'], items: [] };
+      if (!threads[tid]) threads[tid] = {
+        threadId: tid, customerName: m['Customer Name'], customerUsername: m['Customer Username'],
+        handle: m['Retailer Handle'],
+        contextType: m['Context Type'] || (String(m['Reference ID'] || '').startsWith('OJ-BK-') ? 'Order' : 'Product'),
+        referenceId: m['Reference ID'] || m['Product ID'] || '',
+        contextLink: m['Context Link'] || '',
+        contextSummary: m['Context Summary'] || '',
+        productTitle: m['Product Title'], productId: m['Product ID'], items: []
+      };
       threads[tid].items.push(m);
     });
     const list = Object.values(threads);
-    el.innerHTML = list.length ? `<div class="flex" style="flex-direction:column;gap:0.9rem;">${list.map(t => `
+    el.innerHTML = `<div class="notice mb-2" style="font-size:0.8rem;"><strong>How messages are routed:</strong> Every customer message on a product or order notifies the <strong>Founder</strong> AND the <strong>assigned staff / product poster</strong>. Replying here sends an instant in-app alert back to the customer.</div>` +
+      (list.length ? `<div class="flex" style="flex-direction:column;gap:0.9rem;">${list.map(t => `
       <div class="card">
-        <div class="flex justify-between items-center mb-1">
+        <div class="flex justify-between items-center flex-wrap gap-1 mb-1">
           <strong>${OJ_APP.esc(t.customerName || t.customerUsername)} <span class="text-muted">(@${OJ_APP.esc(t.customerUsername)})</span></strong>
-          <span class="badge">${OJ_APP.esc(t.productTitle || '@' + t.handle)}</span>
+          <div class="flex gap-1 items-center">
+            <span class="badge ${t.contextType === 'Order' ? 'badge-emerald' : 'badge-gold'}">${OJ_APP.esc(t.contextType)}</span>
+            ${t.referenceId ? `<code>${OJ_APP.esc(t.referenceId)}</code>` : ''}
+            <span class="badge">@${OJ_APP.esc(t.handle)}</span>
+          </div>
         </div>
+        ${t.productTitle || t.contextSummary ? `<div class="notice mb-1" style="padding:0.45rem 0.7rem;font-size:0.76rem;display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+          <span><strong>${OJ_APP.esc(t.productTitle || '')}</strong>${t.contextSummary ? ' — ' + OJ_APP.esc(t.contextSummary) : ''}</span>
+          ${t.contextType === 'Order' ? `<button class="btn btn-secondary btn-sm" onclick="OJ_APP.navigate('dashboard',{module:'bookings'})">Open Orders</button>` : (t.contextLink && t.contextLink.startsWith('#post/') ? `<button class="btn btn-ghost btn-sm" onclick="window.open('${location.origin}${location.pathname}${OJ_APP.esc(t.contextLink)}','_blank')">Product ↗</button>` : '')}
+        </div>` : ''}
         <div style="max-height:220px;overflow-y:auto;padding:0.5rem 0;border-top:1px solid #262626;border-bottom:1px solid #262626;margin:0.5rem 0;">
           ${t.items.map(m => `<div style="margin-bottom:0.45rem;text-align:${m['Sender Role'] === 'CUSTOMER' ? 'left' : 'right'};">
             <span style="display:inline-block;padding:0.42rem 0.72rem;border-radius:10px;background:${m['Sender Role'] === 'CUSTOMER' ? '#1c1c1e' : '#16a34a'};color:#fff;font-size:0.84rem;max-width:85%;text-align:left;">${OJ_APP.esc(m['Body'])}</span>
           </div>`).join('')}
         </div>
-        <form class="flex gap-1" onsubmit="event.preventDefault();OJ_MGMT.replyThread('${OJ_APP.esc(t.threadId)}','${OJ_APP.esc(t.customerUsername)}','${OJ_APP.esc(t.customerName)}','${OJ_APP.esc(t.handle)}','${OJ_APP.esc(t.productId)}','${OJ_APP.esc(t.productTitle)}',this.msg.value).then(()=>this.reset());">
+        <form class="flex gap-1" onsubmit="event.preventDefault();OJ_MGMT.replyThread('${OJ_APP.esc(t.threadId)}','${OJ_APP.esc(t.customerUsername)}','${OJ_APP.esc(t.customerName)}','${OJ_APP.esc(t.handle)}','${OJ_APP.esc(t.productId)}','${OJ_APP.esc(t.productTitle)}','${OJ_APP.esc(t.contextType)}','${OJ_APP.esc(t.referenceId)}','${OJ_APP.esc(t.contextLink)}','${OJ_APP.esc(t.contextSummary)}',this.msg.value).then(()=>this.reset());">
           <input class="form-control" name="msg" required placeholder="Reply to customer…">
           <button class="btn btn-primary btn-sm" type="submit">Send</button>
         </form>
       </div>`).join('')}</div>`
-      : `<div class="card empty-state"><div class="empty-icon">💬</div><h4>No customer messages yet</h4><p>Customer questions sent via <strong>Message Seller</strong> on any product appear right here.</p></div>`;
+      : `<div class="card empty-state"><div class="empty-icon">💬</div><h4>No customer messages yet</h4><p>Customer questions sent on any product or order appear right here with full ID and details.</p></div>`);
   },
 
-  async replyThread(threadId, customerUsername, customerName, retailerHandle, productId, productTitle, body) {
-    const res = await OJ_API.call('messages.send', { threadId, customerUsername, customerName, retailerHandle, productId, productTitle, body });
+  async replyThread(threadId, customerUsername, customerName, retailerHandle, productId, productTitle, contextType, referenceId, contextLink, contextSummary, body) {
+    const res = await OJ_API.call('messages.send', { threadId, customerUsername, customerName, retailerHandle, productId, productTitle, contextType, referenceId, contextLink, contextSummary, body });
     if (!res.ok) return OJ_APP.toast(res.error, 'error');
     await OJ_APP.refreshWorkspace();
-    OJ_APP.toast('Reply sent!', 'success');
+    OJ_APP.toast('Reply sent & customer notified!', 'success');
     OJ_APP.render();
   },
 
@@ -790,10 +807,11 @@ window.OJ_MGMT = {
       </div>
 
       <div class="card mb-2">
-        <h3 class="mt-0">System, Invoice Template & Google Forms Settings</h3>
+        <h3 class="mt-0">Payment Details (UPI & Bank Transfer), Invoice & System Settings</h3>
+        <p class="text-muted" style="font-size:0.82rem;margin-top:-0.35rem;">Fill in your <strong>UPI ID</strong> and/or <strong>Bank Account</strong> fields below — buyers selecting UPI or Bank Transfer at checkout will see them automatically and can upload their payment screenshot (stored privately in Google Drive <code>Payment Proofs/</code>).</p>
         <form id="sys-settings-form">
           <div class="form-grid">
-            ${settings.map(s => `<div class="form-group">
+            ${settings.slice().sort((a, b) => (a['Category'] === 'Payment' ? -1 : 0) - (b['Category'] === 'Payment' ? -1 : 0)).map(s => `<div class="form-group">
               <label class="form-label">${OJ_APP.esc(s['Label'])} <span class="text-dim">(${OJ_APP.esc(s['Category'])})</span></label>
               <input class="form-control" name="${OJ_APP.esc(s['Setting Key'])}" value="${OJ_APP.esc(s['Value'])}">
             </div>`).join('')}

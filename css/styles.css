@@ -722,3 +722,21 @@ table.data-table tbody tr:hover { background: #16161b !important; }
 .oj-price-mrp { font-size: 0.84rem; color: #71717a; text-decoration: line-through; }
 .oj-buy-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 0.45rem; margin-top: 0.65rem; }
 .oj-buy-secondary { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.45rem; }
+.notice code { margin-left: 0.35rem; }
+.modal-box { max-height: 90vh; display: flex; flex-direction: column; }
+.modal-body { overflow-y: auto; scrollbar-color: #3f3f46 #121215; scrollbar-width: thin; }
+.modal-body::-webkit-scrollbar { width: 8px; }
+.modal-body::-webkit-scrollbar-track { background: #121215; }
+.modal-body::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 999px; }
+input[type="file"]::file-selector-button {
+  background: #27272a;
+  color: #f4f4f5;
+  border: 1px solid #3f3f46;
+  border-radius: 6px;
+  padding: 0.28rem 0.65rem;
+  margin-right: 0.6rem;
+  cursor: pointer;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+input[type="file"]::file-selector-button:hover { background: #3f3f46; }

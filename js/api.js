@@ -340,6 +340,18 @@ window.OJ_API = {
           tags: s['Tags'] || '', location: s['Location'] || '', handle: s['Handle'] || s['Service Name'].toLowerCase().replace(/[^a-z0-9]+/g, ''),
           isFeatured: s['Is Featured'] === 'TRUE', sortOrder: Number(s['Sort Order']) || 99
         })).sort((a, b) => a.sortOrder - b.sortOrder),
+        paymentConfig: (() => {
+          const m = {};
+          (db.settings || []).forEach(s => { m[s['Setting Key']] = s['Value']; });
+          return {
+            upiId: String(m.payment_upi_id || ''),
+            bankName: String(m.payment_bank_name || ''),
+            bankAccountName: String(m.payment_account_name || ''),
+            bankAccountNo: String(m.payment_account_no || ''),
+            bankIfsc: String(m.payment_ifsc || ''),
+            instructions: String(m.payment_instructions || '')
+          };
+        })(),
         whatsappNumber: content.whatsapp_number || '6005753920'
       };
     }
@@ -405,17 +417,25 @@ window.OJ_API = {
       const qty = Math.max(1, parseInt(p.quantity, 10) || 1);
       const unitPrice = Number(p.unitPrice) || 0;
       const totalAmt = unitPrice > 0 ? Math.round(unitPrice * qty * 100) / 100 : 0;
+      const payMethod = String(p.paymentPreference || 'Cash on Delivery').trim();
+      const isDigital = /upi|bank/i.test(payMethod);
+      const proofUrl = p.paymentProofUrl || (p.paymentProof && p.paymentProof.base64) || '';
+      const payVerification = !isDigital ? 'Not Required' : ((proofUrl || p.paymentRef) ? 'Pending Verification' : 'Awaiting Payment');
       const rec = {
         'Booking ID': bookingId, 'Booking Date': now.slice(0, 10), 'Handle': handle, 'Profile Name': p.profileName || '@' + handle,
-        'Item Title': p.itemTitle, 'Post ID': p.postId || '', 'SKU': p.sku || '', 'Share Link': p.shareLink || '',
+        'Item Title': p.itemTitle, 'Post ID': p.postId || '', 'Product ID': p.productId || '', 'SKU': p.sku || '', 'Share Link': p.shareLink || '',
         'Selected Color': p.selectedColor || '', 'Selected Size': p.selectedSize || '',
         'Unit Price': unitPrice || '', 'Quantity': qty, 'Total Amount': totalAmt || '',
-        'Payment Preference': p.paymentPreference || 'Cash / UPI on Confirmation',
+        'Payment Preference': payMethod, 'Payment Ref': p.paymentRef || '',
+        'Payment Proof URL': proofUrl, 'Payment Proof File ID': proofUrl ? 'LOCAL-PROOF' : '',
+        'Payment Verification': payVerification,
         'Customer Name': p.customerName, 'Customer Phone': p.customerPhone,
         'Preferred Date': p.preferredDate || '', 'Location': p.location || '', 'Notes': p.notes || '',
         'Status': 'New', 'Invoice ID': '', 'Assigned To': '', 'Created At': now, 'Updated At': now
       };
       db.bookings.push(rec);
+      db.notifications = db.notifications || [];
+      db.notifications.push({ 'Notification ID': this.uid('NTF'), 'Timestamp': now, 'Recipient': 'FOUNDER', 'Role Target': 'FOUNDER', 'Type': 'NEW_ORDER', 'Title': 'New Order ' + bookingId, 'Message': `${p.customerName} ordered ${qty}x ${p.itemTitle} · ${payMethod}` + (payVerification === 'Pending Verification' ? ' (Proof attached)' : ''), 'Link Hash': '#dashboard/bookings', 'Is Read': 'FALSE' });
       this.addAudit(db, null, 'PUBLIC_BOOKING', 'bookings', bookingId, p.itemTitle + ' by ' + p.customerName);
       this.saveLocalDB(db);
       const wa = String(p.whatsappNumber || '6005753920').replace(/\D+/g, '');
@@ -447,12 +467,15 @@ window.OJ_API = {
       db.bookings = db.bookings || [];
       const orders = [];
       let total = 0;
+      const sharedProofUrl = (p.paymentProof && p.paymentProof.base64) || '';
       for (const it of items) {
         const res = await this.localDispatch('bookings.create', {
           handle: it.handle, profileName: it.profileName, itemTitle: it.title,
           postId: it.postId, productId: it.productId, sku: it.sku, shareLink: it.shareLink,
           selectedColor: it.color, selectedSize: it.size, unitPrice: it.unitPrice, quantity: it.qty,
-          paymentPreference: p.paymentPreference, customerName: p.customerName, customerPhone: p.customerPhone,
+          paymentPreference: p.paymentPreference, paymentRef: p.paymentRef || '',
+          paymentProofUrl: sharedProofUrl,
+          customerName: p.customerName, customerPhone: p.customerPhone,
           location: p.location, notes: p.notes
         }, token);
         if (!res.ok) return res;
@@ -942,6 +965,15 @@ window.OJ_API = {
       return { ok: true, balanceAfter: next };
     }
 
+    if (action === 'bookings.verifyPayment') {
+      const bk = (db.bookings || []).find(x => x['Booking ID'] === p.bookingId);
+      if (!bk) return { ok: false, error: 'Order not found.' };
+      bk['Payment Verification'] = p.decision || 'Verified';
+      bk['Updated At'] = now;
+      this.saveLocalDB(db);
+      return { ok: true, decision: bk['Payment Verification'] };
+    }
+
     if (action === 'bookings.confirmAndInvoice') {
       const bk = (db.bookings || []).find(x => x['Booking ID'] === p.bookingId);
       if (!bk) return { ok: false, error: 'Order not found.' };
@@ -962,7 +994,20 @@ window.OJ_API = {
     }
     if (action === 'messages.send') {
       db.messages = db.messages || [];
-      const m = { 'Message ID': this.uid('MSG'), 'Thread ID': p.threadId || (sess.username + '__' + (p.retailerHandle || 'oj')), 'Timestamp': now, 'Product ID': p.productId || '', 'Product Title': p.productTitle || '', 'Customer Username': sess.roleCode === 'CUSTOMER' ? sess.username : (p.customerUsername || ''), 'Customer Name': p.customerName || sess.username, 'Retailer Handle': p.retailerHandle || 'oj', 'Sender Username': sess.username, 'Sender Role': sess.roleCode, 'Body': p.body, 'Is Read': 'FALSE' };
+      const refId = p.referenceId || p.bookingId || p.productId || '';
+      const ctxType = p.contextType || (String(refId).startsWith('OJ-BK-') ? 'Order' : (p.productId ? 'Product' : 'General'));
+      const m = {
+        'Message ID': this.uid('MSG'),
+        'Thread ID': p.threadId || (sess.username + '__' + (p.retailerHandle || 'oj') + '__' + (refId || 'general')),
+        'Timestamp': now,
+        'Context Type': ctxType, 'Reference ID': refId,
+        'Product ID': p.productId || '', 'Product Title': p.productTitle || '',
+        'Context Link': p.contextLink || (p.postId ? '#post/' + p.postId : ''),
+        'Context Summary': p.contextSummary || '',
+        'Customer Username': sess.roleCode === 'CUSTOMER' ? sess.username : (p.customerUsername || ''),
+        'Customer Name': p.customerName || sess.username, 'Retailer Handle': p.retailerHandle || 'oj',
+        'Sender Username': sess.username, 'Sender Role': sess.roleCode, 'Body': p.body, 'Is Read': 'FALSE'
+      };
       db.messages.push(m);
       this.saveLocalDB(db);
       return { ok: true, message: m };

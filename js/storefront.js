@@ -19,11 +19,12 @@ window.OJ_STORE = {
     savedTab: 'posts',
     profileTab: 'posts',
     authMode: 'login',   // login | signup
-    filters: { dept: '', minPrice: '', maxPrice: '', inStock: false, discounted: false, sort: 'newest' },
+    filters: { minPrice: '', maxPrice: '', inStock: false, discounted: false, sort: 'newest' },
     carouselIdx: {}
   },
 
   _selectedVariant: {},
+  _paymentProofs: {},
 
   SVG: {
     home: '<svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>',
@@ -491,6 +492,96 @@ window.OJ_STORE = {
     this.renderCurrent();
   },
 
+  // ------------------------------------------------------------------
+  // REUSABLE UPI / BANK TRANSFER + PAYMENT SCREENSHOT UPLOAD HELPER
+  // ------------------------------------------------------------------
+  getPaymentConfig() {
+    return (OJ_APP.state.publicData && OJ_APP.state.publicData.paymentConfig) || {};
+  },
+
+  async copyText(val, label) {
+    try { await navigator.clipboard.writeText(val); OJ_APP.toast(`${label || 'Copied'}!`, 'success'); }
+    catch (e) { OJ_APP.toast('Could not copy.', 'error'); }
+  },
+
+  renderPaymentBlock(prefix, initialMethod) {
+    this._paymentProofs[prefix] = null;
+    const isDigital = /upi|bank/i.test(initialMethod || '');
+    const pc = this.getPaymentConfig();
+    const hasUpi = !!pc.upiId;
+    const hasBank = !!(pc.bankAccountNo || pc.bankName);
+    const detailsHtml = `
+      <div id="${prefix}-pay-details" class="${isDigital ? '' : 'hidden'}" style="margin-top:0.55rem;padding:0.8rem;border-radius:11px;background:#111114;border:1px solid #2a2a30;font-size:0.82rem;">
+        <div id="${prefix}-pay-upi" class="${/upi/i.test(initialMethod || '') ? '' : 'hidden'}">
+          ${hasUpi
+            ? `<div class="flex justify-between items-center gap-1 mb-1"><div><span class="text-muted" style="font-size:0.72rem;display:block;">UPI ID</span><strong>${OJ_APP.esc(pc.upiId)}</strong></div><button type="button" class="btn btn-secondary btn-sm" onclick="OJ_STORE.copyText('${OJ_APP.esc(pc.upiId)}','UPI ID copied')">Copy</button></div>`
+            : `<div class="notice mb-1" style="font-size:0.76rem;">UPI ID is not added yet. Message or WhatsApp the seller to confirm payment details before transferring.</div>`}
+        </div>
+        <div id="${prefix}-pay-bank" class="${/bank/i.test(initialMethod || '') ? '' : 'hidden'}">
+          ${hasBank
+            ? `<div style="display:grid;gap:0.25rem;margin-bottom:0.45rem;">
+                ${pc.bankAccountName ? `<div><span class="text-muted">Account Name:</span> <strong>${OJ_APP.esc(pc.bankAccountName)}</strong></div>` : ''}
+                ${pc.bankName ? `<div><span class="text-muted">Bank:</span> <strong>${OJ_APP.esc(pc.bankName)}</strong></div>` : ''}
+                ${pc.bankAccountNo ? `<div class="flex justify-between items-center"><span><span class="text-muted">A/C No:</span> <strong>${OJ_APP.esc(pc.bankAccountNo)}</strong></span><button type="button" class="btn btn-ghost btn-sm" onclick="OJ_STORE.copyText('${OJ_APP.esc(pc.bankAccountNo)}','Account No copied')">Copy</button></div>` : ''}
+                ${pc.bankIfsc ? `<div class="flex justify-between items-center"><span><span class="text-muted">IFSC:</span> <strong>${OJ_APP.esc(pc.bankIfsc)}</strong></span><button type="button" class="btn btn-ghost btn-sm" onclick="OJ_STORE.copyText('${OJ_APP.esc(pc.bankIfsc)}','IFSC copied')">Copy</button></div>` : ''}
+              </div>`
+            : `<div class="notice mb-1" style="font-size:0.76rem;">Bank account details are not added yet. Message or WhatsApp the seller before transferring.</div>`}
+        </div>
+        ${pc.instructions ? `<p class="text-muted mb-1" style="font-size:0.75rem;">${OJ_APP.esc(pc.instructions)}</p>` : ''}
+        <div class="form-group mb-1"><label class="form-label">UTR / Transaction Reference No.</label><input class="form-control" name="paymentRef" placeholder="e.g., 432198765432 (after paying)"></div>
+        <div class="form-group mb-0">
+          <label class="form-label">Upload Payment Screenshot (Private — verified by seller)</label>
+          <input class="form-control" type="file" accept="image/*" id="${prefix}-proof-input" onchange="OJ_STORE.handlePaymentProofPick('${prefix}',this)" style="font-size:0.78rem;">
+          <div id="${prefix}-proof-preview" class="mt-1"></div>
+        </div>
+      </div>`;
+    return `
+      <div class="form-group full">
+        <label class="form-label">Payment Method</label>
+        <select class="form-control" name="paymentPreference" onchange="OJ_STORE.togglePaymentDetails('${prefix}',this.value)">
+          <option ${!isDigital ? 'selected' : ''}>Cash on Delivery</option>
+          <option ${/upi/i.test(initialMethod || '') ? 'selected' : ''}>UPI on Confirmation</option>
+          <option ${/bank/i.test(initialMethod || '') ? 'selected' : ''}>Bank Transfer</option>
+        </select>
+        ${detailsHtml}
+      </div>`;
+  },
+
+  togglePaymentDetails(prefix, method) {
+    const isDigital = /upi|bank/i.test(method || '');
+    const wrap = document.getElementById(prefix + '-pay-details');
+    const upi = document.getElementById(prefix + '-pay-upi');
+    const bank = document.getElementById(prefix + '-pay-bank');
+    if (wrap) wrap.classList.toggle('hidden', !isDigital);
+    if (upi) upi.classList.toggle('hidden', !/upi/i.test(method || ''));
+    if (bank) bank.classList.toggle('hidden', !/bank/i.test(method || ''));
+  },
+
+  async handlePaymentProofPick(prefix, input) {
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+    try {
+      const comp = await OJ_APP.compressImageFile(file, 1280, 0.8);
+      this._paymentProofs[prefix] = comp;
+      const box = document.getElementById(prefix + '-proof-preview');
+      if (box) {
+        box.innerHTML = `<div class="flex items-center gap-1" style="padding:0.4rem;background:#09090b;border:1px solid #26262a;border-radius:8px;">
+          <img src="${comp.base64}" style="width:54px;height:54px;object-fit:cover;border-radius:6px;">
+          <div style="flex:1;min-width:0;font-size:0.74rem;"><strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${OJ_APP.esc(comp.name)}</strong><span class="text-emerald">Ready to upload privately</span></div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="OJ_STORE.clearPaymentProof('${prefix}')">×</button>
+        </div>`;
+      }
+    } catch (e) { OJ_APP.toast('Could not read screenshot.', 'error'); }
+  },
+
+  clearPaymentProof(prefix) {
+    this._paymentProofs[prefix] = null;
+    const inp = document.getElementById(prefix + '-proof-input');
+    const box = document.getElementById(prefix + '-proof-preview');
+    if (inp) inp.value = '';
+    if (box) box.innerHTML = '';
+  },
+
   renderCart(main) {
     const cart = this.getCart();
     const u = (OJ_APP.state.workspace && OJ_APP.state.workspace.user) || {};
@@ -525,7 +616,7 @@ window.OJ_STORE = {
               <div class="form-group"><label class="form-label">Full Name *</label><input class="form-control" name="customerName" value="${OJ_APP.esc(u.fullName || '')}" required></div>
               <div class="form-group"><label class="form-label">Mobile / WhatsApp *</label><input class="form-control" name="customerPhone" value="${OJ_APP.esc(u.mobile || '')}" required></div>
               <div class="form-group"><label class="form-label">Delivery Address *</label><textarea class="form-control" name="location" required>${OJ_APP.esc([u.address, u.city, u.state].filter(Boolean).join(', '))}</textarea></div>
-              <div class="form-group"><label class="form-label">Payment Method</label><select class="form-control" name="paymentPreference"><option>Cash on Delivery</option><option>UPI on Confirmation</option><option>Bank Transfer</option></select></div>
+              ${this.renderPaymentBlock('cart', 'Cash on Delivery')}
               <div style="border-top:1px solid #242427;padding-top:0.75rem;margin-top:0.75rem;font-size:0.86rem;">
                 ${save > 0 ? `<div class="flex justify-between text-emerald mb-1"><span>Discount Savings</span><strong>−₹${save.toLocaleString('en-IN')}</strong></div>` : ''}
                 <div class="flex justify-between" style="font-size:1.1rem;"><strong>Total</strong><strong>₹${sub.toLocaleString('en-IN')}</strong></div>
@@ -546,9 +637,12 @@ window.OJ_STORE = {
       const res = await OJ_API.call('cart.checkout', {
         _hp: f._hp.value, items: cart,
         customerName: f.customerName.value, customerPhone: f.customerPhone.value,
-        location: f.location.value, paymentPreference: f.paymentPreference.value
+        location: f.location.value, paymentPreference: f.paymentPreference.value,
+        paymentRef: f.paymentRef ? f.paymentRef.value.trim() : '',
+        paymentProof: this._paymentProofs.cart || null
       });
       if (!res.ok) return OJ_APP.toast(res.error || 'Checkout failed.', 'error');
+      this._paymentProofs.cart = null;
       const mine = this.getLS('oj_my_bookings', []);
       (res.orders || []).forEach(o => mine.push(o));
       this.setLS('oj_my_bookings', mine);
@@ -566,11 +660,9 @@ window.OJ_STORE = {
   },
 
   // ------------------------------------------------------------------
-  // SEARCH & FILTERS (#search)
+  // SEARCH & FILTERS (#search) — Clean, no department dropdown
   // ------------------------------------------------------------------
   renderSearch(main) {
-    const { posts } = this._dir;
-    const depts = Array.from(new Set(posts.map(p => p.department).filter(Boolean)));
     const f = this.state.filters;
     main.innerHTML = `
       <div class="search-box-wrap">
@@ -582,12 +674,8 @@ window.OJ_STORE = {
       </div>
       <div class="card mb-2" style="padding:0.75rem;">
         <div class="flex flex-wrap gap-1 items-center">
-          <select class="form-control" style="width:auto;min-width:130px;padding:0.38rem 0.6rem;font-size:0.78rem;" onchange="OJ_STORE.state.filters.dept=this.value;OJ_STORE.renderSearchContent();">
-            <option value="">All Departments</option>
-            ${depts.map(d => `<option ${f.dept === d ? 'selected' : ''}>${OJ_APP.esc(d)}</option>`).join('')}
-          </select>
-          <input type="number" class="form-control" style="width:86px;padding:0.38rem 0.6rem;font-size:0.78rem;" placeholder="Min ₹" value="${OJ_APP.esc(f.minPrice)}" oninput="OJ_STORE.state.filters.minPrice=this.value;OJ_STORE.renderSearchContent();">
-          <input type="number" class="form-control" style="width:86px;padding:0.38rem 0.6rem;font-size:0.78rem;" placeholder="Max ₹" value="${OJ_APP.esc(f.maxPrice)}" oninput="OJ_STORE.state.filters.maxPrice=this.value;OJ_STORE.renderSearchContent();">
+          <input type="number" class="form-control" style="width:92px;padding:0.38rem 0.6rem;font-size:0.78rem;" placeholder="Min ₹" value="${OJ_APP.esc(f.minPrice)}" oninput="OJ_STORE.state.filters.minPrice=this.value;OJ_STORE.renderSearchContent();">
+          <input type="number" class="form-control" style="width:92px;padding:0.38rem 0.6rem;font-size:0.78rem;" placeholder="Max ₹" value="${OJ_APP.esc(f.maxPrice)}" oninput="OJ_STORE.state.filters.maxPrice=this.value;OJ_STORE.renderSearchContent();">
           <select class="form-control" style="width:auto;padding:0.38rem 0.6rem;font-size:0.78rem;" onchange="OJ_STORE.state.filters.sort=this.value;OJ_STORE.renderSearchContent();">
             <option value="newest" ${f.sort === 'newest' ? 'selected' : ''}>Newest</option>
             <option value="price_asc" ${f.sort === 'price_asc' ? 'selected' : ''}>Price: Low → High</option>
@@ -609,7 +697,6 @@ window.OJ_STORE = {
     const q = this.state.query.trim().toLowerCase().replace(/^[@#]/, '');
     let list = this._dir.posts.filter(p => {
       if (q && !p.searchBlob.includes(q)) return false;
-      if (f.dept && p.department !== f.dept) return false;
       if (f.minPrice !== '' && (p.sellingPrice || 0) < Number(f.minPrice)) return false;
       if (f.maxPrice !== '' && (p.sellingPrice || 0) > Number(f.maxPrice)) return false;
       if (f.inStock && p.stockQty === 0) return false;
@@ -673,8 +760,8 @@ window.OJ_STORE = {
           ${p.colors.length ? `<div class="form-group"><label class="form-label">Color</label><select class="form-control" name="selectedColor">${p.colors.map(c => `<option ${sel.color === c ? 'selected' : ''}>${OJ_APP.esc(c)}</option>`).join('')}</select></div>` : ''}
           ${p.sizes.length ? `<div class="form-group"><label class="form-label">Size / Variant</label><select class="form-control" name="selectedSize">${p.sizes.map(s => `<option ${sel.size === s ? 'selected' : ''}>${OJ_APP.esc(s)}</option>`).join('')}</select></div>` : ''}
           <div class="form-group"><label class="form-label">Quantity</label><input class="form-control" type="number" name="quantity" min="1" value="1" oninput="const t=document.getElementById('bk-live-total');if(t){t.textContent=${unitPrice}>0?'Total: ₹'+(Math.max(1,Number(this.value)||1)*${unitPrice}).toLocaleString('en-IN'):'Price on Confirmation';}"></div>
-          <div class="form-group"><label class="form-label">Payment Method</label><select class="form-control" name="paymentPreference"><option>Cash on Delivery</option><option>UPI on Confirmation</option><option>Bank Transfer</option></select></div>
           <div class="form-group full"><label class="form-label">Delivery Address</label><input class="form-control" name="location" value="${OJ_APP.esc([u.address, u.city, u.state].filter(Boolean).join(', '))}" placeholder="House / Area / City"></div>
+          ${this.renderPaymentBlock('bk', 'Cash on Delivery')}
           <div class="form-group full"><label class="form-label">Notes</label><textarea class="form-control" name="notes" placeholder="Timing or custom instructions"></textarea></div>
         </div>
         <div class="flex justify-between items-center mt-1" style="padding:0.65rem 0.9rem;background:#141417;border-radius:10px;border:1px solid #242427;">
@@ -695,10 +782,13 @@ window.OJ_STORE = {
             selectedColor: f.selectedColor ? f.selectedColor.value : (sel.color || ''),
             selectedSize: f.selectedSize ? f.selectedSize.value : (sel.size || ''),
             unitPrice, paymentPreference: f.paymentPreference.value,
+            paymentRef: f.paymentRef ? f.paymentRef.value.trim() : '',
+            paymentProof: this._paymentProofs.bk || null,
             customerName: f.customerName.value, customerPhone: f.customerPhone.value,
             quantity: Number(f.quantity.value) || 1, location: f.location.value, notes: f.notes.value
           });
           if (!res.ok) return OJ_APP.toast(res.error || 'Order failed.', 'error');
+          this._paymentProofs.bk = null;
           const mine = this.getLS('oj_my_bookings', []);
           mine.push(res.booking);
           this.setLS('oj_my_bookings', mine);
@@ -718,10 +808,24 @@ window.OJ_STORE = {
   // ------------------------------------------------------------------
   // SAVED & MY ORDERS (#saved)
   // ------------------------------------------------------------------
-  renderSaved(main) {
+  async renderSaved(main) {
     const savedIds = new Set(this.getLS('oj_saved_posts', []));
     const savedPosts = this._dir.posts.filter(p => savedIds.has(p.id));
-    const myBk = this.getLS('oj_my_bookings', []);
+    let myBk = this.getLS('oj_my_bookings', []);
+    const u = OJ_APP.state.workspace && OJ_APP.state.workspace.user;
+    if (this.state.savedTab === 'bookings' && u) {
+      try {
+        const res = await OJ_API.call('orders.mine', {});
+        if (res && res.ok && Array.isArray(res.orders) && res.orders.length) {
+          const map = {};
+          myBk.forEach(b => { map[b['Booking ID']] = b; });
+          res.orders.forEach(b => { map[b['Booking ID']] = b; });
+          myBk = Object.values(map);
+          this._myOrdersCache = myBk;
+        }
+      } catch (e) {}
+    }
+    this._myOrdersCache = myBk;
     main.innerHTML = `
       <div class="feed-topbar"><strong style="font-size:1.05rem;">Saved & My Orders</strong></div>
       <div class="ig-tabs">
@@ -730,12 +834,22 @@ window.OJ_STORE = {
       </div>
       ${this.state.savedTab === 'posts'
         ? (savedPosts.length ? this.renderGridHtml(savedPosts) : `<div class="card empty-state"><h4>No saved products</h4><p>Tap the bookmark icon on any product to save it here.</p></div>`)
-        : (myBk.length ? `<div class="flex" style="flex-direction:column;gap:0.75rem;">${myBk.slice().reverse().map(b => `
-            <div class="card">
-              <div class="flex justify-between items-center mb-1"><code>${OJ_APP.esc(b['Booking ID'])}</code><span class="badge badge-emerald">${OJ_APP.esc(b['Status'] || 'New')}</span></div>
+        : (myBk.length ? `<div class="flex" style="flex-direction:column;gap:0.75rem;">${myBk.slice().reverse().map(b => {
+            const pv = b['Payment Verification'] || '';
+            const pvBadge = pv === 'Verified' ? 'badge-emerald' : (pv === 'Rejected' ? 'badge-rose' : (pv === 'Pending Verification' ? 'badge-amber' : ''));
+            return `<div class="card">
+              <div class="flex justify-between items-center flex-wrap gap-1 mb-1">
+                <code>${OJ_APP.esc(b['Booking ID'])}</code>
+                <div class="flex gap-1">${pv && pv !== 'Not Required' ? `<span class="badge ${pvBadge}">${OJ_APP.esc(pv)}</span>` : ''}<span class="badge badge-emerald">${OJ_APP.esc(b['Status'] || 'New')}</span></div>
+              </div>
               <strong>${OJ_APP.esc(b['Item Title'])}</strong> <span class="text-muted">×${OJ_APP.esc(b['Quantity'])}</span>
-              <div class="text-muted" style="font-size:0.76rem;margin-top:0.25rem;">${OJ_APP.esc(b['Booking Date'])}${b['Total Amount'] ? ' · ₹' + Number(b['Total Amount']).toLocaleString('en-IN') : ''}${b['Invoice ID'] ? ' · Inv: ' + OJ_APP.esc(b['Invoice ID']) : ''}</div>
-            </div>`).join('')}</div>`
+              <div class="text-muted" style="font-size:0.76rem;margin-top:0.25rem;">${OJ_APP.esc(b['Booking Date'])}${b['Total Amount'] ? ' · ₹' + Number(b['Total Amount']).toLocaleString('en-IN') : ''} · ${OJ_APP.esc(b['Payment Preference'] || 'COD')}${b['Payment Ref'] ? ' · Ref: ' + OJ_APP.esc(b['Payment Ref']) : ''}${b['Invoice ID'] ? ' · Inv: ' + OJ_APP.esc(b['Invoice ID']) : ''}</div>
+              <div class="flex gap-1 mt-2 flex-wrap">
+                <button class="btn btn-secondary btn-sm" onclick="OJ_STORE.openMessageOrderModal('${OJ_APP.esc(b['Booking ID'])}')">Message About Order</button>
+                ${b['Post ID'] ? `<button class="btn btn-ghost btn-sm" onclick="OJ_STORE.go('post',{postId:'${OJ_APP.esc(b['Post ID'])}'})">View Product</button>` : ''}
+              </div>
+            </div>`;
+          }).join('')}</div>`
           : `<div class="card empty-state"><h4>No orders yet</h4><p>Your orders and bookings appear here.</p></div>`)}`;
   },
 
@@ -761,19 +875,67 @@ window.OJ_STORE = {
     if (!p) return;
     const u = OJ_APP.state.workspace && OJ_APP.state.workspace.user;
     if (!u) { OJ_APP.toast('Sign in or create a free account to message sellers.', 'info'); this.state.authMode = 'signup'; this.go('profile'); return; }
+    const sel = this._selectedVariant[postId] || {};
+    const summary = [
+      p.productId ? `ID: ${p.productId}` : '',
+      p.sellingPrice > 0 ? `₹${Number(p.sellingPrice).toLocaleString('en-IN')}` : '',
+      sel.color ? `Color: ${sel.color}` : '',
+      sel.size ? `Size: ${sel.size}` : ''
+    ].filter(Boolean).join(' · ');
     OJ_APP.openModal(`Message @${p.handle}`, `
       <form id="oj-msg-form">
-        <div class="notice mb-1" style="font-size:0.78rem;">About: <strong>${OJ_APP.esc(p.title)}</strong></div>
+        <div class="notice mb-2" style="font-size:0.78rem;">
+          <span class="badge badge-gold" style="margin-bottom:0.25rem;">Product Context Attached</span><br>
+          <strong>${OJ_APP.esc(p.title)}</strong>${p.productId ? ` <code>${OJ_APP.esc(p.productId)}</code>` : ''}
+          ${summary ? `<div class="text-muted" style="margin-top:0.2rem;">${OJ_APP.esc(summary)}</div>` : ''}
+        </div>
         <div class="form-group"><textarea class="form-control" name="body" required placeholder="Ask about size, price, delivery, bulk order…"></textarea></div>
       </form>`, [
       { label: 'Cancel', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() },
-      { label: 'Send', className: 'btn-primary', onClick: async () => {
+      { label: 'Send Message', className: 'btn-primary', onClick: async () => {
         const f = document.getElementById('oj-msg-form');
         if (!f.reportValidity()) return;
-        const res = await OJ_API.call('messages.send', { retailerHandle: p.handle, productId: p.productId || p.id, productTitle: p.title, body: f.body.value });
+        const res = await OJ_API.call('messages.send', {
+          contextType: 'Product', referenceId: p.productId || p.id, postId: p.id,
+          contextLink: '#post/' + p.id, contextSummary: summary,
+          retailerHandle: p.handle, productId: p.productId || p.id, productTitle: p.title, body: f.body.value
+        });
         if (!res.ok) return OJ_APP.toast(res.error, 'error');
         OJ_APP.closeModal();
-        OJ_APP.toast('Message sent!', 'success');
+        OJ_APP.toast('Message sent with product details!', 'success');
+      }}
+    ], 'modal-sm');
+  },
+
+  openMessageOrderModal(bookingId) {
+    const list = this._myOrdersCache || this.getLS('oj_my_bookings', []);
+    const b = list.find(x => x['Booking ID'] === bookingId);
+    if (!b) return;
+    const u = OJ_APP.state.workspace && OJ_APP.state.workspace.user;
+    if (!u) { OJ_APP.toast('Sign in to message about your order.', 'info'); this.go('profile'); return; }
+    const summary = [`Qty: ${b['Quantity'] || 1}`, b['Total Amount'] ? `₹${b['Total Amount']}` : '', b['Payment Preference'] || '', b['Payment Verification'] && b['Payment Verification'] !== 'Not Required' ? b['Payment Verification'] : '', b['Status'] || 'New'].filter(Boolean).join(' · ');
+    OJ_APP.openModal(`Message About ${bookingId}`, `
+      <form id="oj-msg-ord-form">
+        <div class="notice mb-2" style="font-size:0.78rem;">
+          <span class="badge badge-emerald" style="margin-bottom:0.25rem;">Order Context Attached</span><br>
+          <code>${OJ_APP.esc(bookingId)}</code> <strong>${OJ_APP.esc(b['Item Title'])}</strong>
+          <div class="text-muted" style="margin-top:0.2rem;">${OJ_APP.esc(summary)}</div>
+        </div>
+        <div class="form-group"><textarea class="form-control" name="body" required placeholder="Ask about payment verification, dispatch, delivery time, changes…"></textarea></div>
+      </form>`, [
+      { label: 'Cancel', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() },
+      { label: 'Send Message', className: 'btn-primary', onClick: async () => {
+        const f = document.getElementById('oj-msg-ord-form');
+        if (!f.reportValidity()) return;
+        const res = await OJ_API.call('messages.send', {
+          contextType: 'Order', referenceId: bookingId, bookingId, postId: b['Post ID'] || '',
+          contextLink: b['Post ID'] ? ('#post/' + b['Post ID']) : '#saved',
+          contextSummary: summary, retailerHandle: b['Handle'] || 'oj',
+          productId: b['Product ID'] || '', productTitle: b['Item Title'] || '', body: f.body.value
+        });
+        if (!res.ok) return OJ_APP.toast(res.error, 'error');
+        OJ_APP.closeModal();
+        OJ_APP.toast('Message sent with order details!', 'success');
       }}
     ], 'modal-sm');
   },
@@ -786,21 +948,32 @@ window.OJ_STORE = {
     const threads = {};
     msgs.forEach(m => {
       const tid = m['Thread ID'] || 'general';
-      if (!threads[tid]) threads[tid] = { threadId: tid, handle: m['Retailer Handle'], productTitle: m['Product Title'], productId: m['Product ID'], items: [] };
+      if (!threads[tid]) threads[tid] = {
+        threadId: tid, handle: m['Retailer Handle'],
+        contextType: m['Context Type'] || (String(m['Reference ID'] || '').startsWith('OJ-BK-') ? 'Order' : 'Product'),
+        referenceId: m['Reference ID'] || m['Product ID'] || '',
+        contextLink: m['Context Link'] || '',
+        contextSummary: m['Context Summary'] || '',
+        productTitle: m['Product Title'], productId: m['Product ID'], items: []
+      };
       threads[tid].items.push(m);
     });
     const list = Object.values(threads);
     main.innerHTML = `<div class="feed-topbar"><strong style="font-size:1.05rem;">Messages</strong></div>
       ${list.length ? `<div class="flex" style="flex-direction:column;gap:0.85rem;">${list.map(t => `
         <div class="card">
-          <div class="flex justify-between items-center mb-1"><strong>@${OJ_APP.esc(t.handle)}</strong><span class="badge">${OJ_APP.esc(t.productTitle || 'General')}</span></div>
+          <div class="flex justify-between items-center flex-wrap gap-1 mb-1">
+            <strong>@${OJ_APP.esc(t.handle)}</strong>
+            <div class="flex gap-1 items-center"><span class="badge ${t.contextType === 'Order' ? 'badge-emerald' : 'badge-gold'}">${OJ_APP.esc(t.contextType)}</span>${t.referenceId ? `<code>${OJ_APP.esc(t.referenceId)}</code>` : ''}</div>
+          </div>
+          ${t.productTitle || t.contextSummary ? `<div class="notice mb-1" style="padding:0.45rem 0.7rem;font-size:0.75rem;display:flex;justify-content:space-between;align-items:center;gap:0.5rem;"><span><strong>${OJ_APP.esc(t.productTitle || '')}</strong>${t.contextSummary ? ' — ' + OJ_APP.esc(t.contextSummary) : ''}</span>${t.contextLink && t.contextLink.startsWith('#post/') ? `<button class="btn btn-ghost btn-sm" onclick="location.hash='${OJ_APP.esc(t.contextLink)}'">View ↗</button>` : ''}</div>` : ''}
           <div style="max-height:220px;overflow-y:auto;padding:0.5rem 0;border-top:1px solid #242427;border-bottom:1px solid #242427;margin:0.5rem 0;">
             ${t.items.map(m => `<div style="margin-bottom:0.45rem;text-align:${m['Sender Username'] === u.username ? 'right' : 'left'};"><span style="display:inline-block;padding:0.42rem 0.72rem;border-radius:10px;background:${m['Sender Username'] === u.username ? '#16a34a' : '#1c1c1f'};color:#fff;font-size:0.84rem;max-width:85%;text-align:left;">${OJ_APP.esc(m['Body'])}</span></div>`).join('')}
           </div>
-          <form class="flex gap-1" onsubmit="event.preventDefault();OJ_API.call('messages.send',{threadId:'${OJ_APP.esc(t.threadId)}',retailerHandle:'${OJ_APP.esc(t.handle)}',productId:'${OJ_APP.esc(t.productId)}',productTitle:'${OJ_APP.esc(t.productTitle)}',body:this.body.value}).then(()=>{this.reset();OJ_STORE.renderMessagesPage(document.getElementById('oj-store-main'));});">
+          <form class="flex gap-1" onsubmit="event.preventDefault();OJ_API.call('messages.send',{threadId:'${OJ_APP.esc(t.threadId)}',contextType:'${OJ_APP.esc(t.contextType)}',referenceId:'${OJ_APP.esc(t.referenceId)}',contextLink:'${OJ_APP.esc(t.contextLink)}',contextSummary:'${OJ_APP.esc(t.contextSummary)}',retailerHandle:'${OJ_APP.esc(t.handle)}',productId:'${OJ_APP.esc(t.productId)}',productTitle:'${OJ_APP.esc(t.productTitle)}',body:this.body.value}).then(()=>{this.reset();OJ_STORE.renderMessagesPage(document.getElementById('oj-store-main'));});">
             <input class="form-control" name="body" required placeholder="Write a message…"><button class="btn btn-primary btn-sm" type="submit">Send</button>
           </form>
-        </div>`).join('')}</div>` : `<div class="card empty-state"><h4>No messages yet</h4><p>Tap <strong>Message</strong> on any product to start a chat.</p></div>`}`;
+        </div>`).join('')}</div>` : `<div class="card empty-state"><h4>No messages yet</h4><p>Tap <strong>Message</strong> on any product or order to start a chat.</p></div>`}`;
   },
 
   // ------------------------------------------------------------------
