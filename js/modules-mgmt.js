@@ -267,6 +267,7 @@ window.OJ_MGMT = {
               <div class="form-group"><label class="form-label">Upload Image File</label><input class="form-control" type="file" name="file" accept="image/*"></div>
               <div class="form-group"><label class="form-label">OR Direct Image URL</label><input class="form-control" name="imageUrl" placeholder="https://..."></div>
               <div class="form-group"><label class="form-label">Alt Text</label><input class="form-control" name="altText"></div>
+              <div class="form-group full"><label class="form-label">Tags (comma-separated, e.g., print, banner, ojhome, travel)</label><input class="form-control" name="tags" placeholder="Auto-filled on Drive sync or type custom tags"></div>
             </div>
             <button type="button" class="btn btn-primary" onclick="OJ_MGMT.uploadWebsiteImage()">Add Image to Website</button>
           </form>
@@ -330,6 +331,7 @@ window.OJ_MGMT = {
     const res = await OJ_API.call('website.uploadImage', {
       category: f.category.value, title: f.title.value, altText: f.altText.value,
       sortOrder: Number(f.sortOrder.value) || 1, imageUrl: OJ_APP.normalizeImgUrl(f.imageUrl.value.trim()),
+      tags: f.tags ? f.tags.value.trim() : '',
       base64, fileName, mimeType
     });
     if (!res.ok) return OJ_APP.toast(res.error, 'error');
@@ -380,6 +382,7 @@ window.OJ_MGMT = {
           <div class="form-group"><label class="form-label">Catalogue Link</label><input class="form-control" name="catalogueLink" value="${OJ_APP.esc(s['Catalogue Link'] || '')}" placeholder="https://drive.google.com/..."></div>
           <div class="form-group"><label class="form-label">Instagram Reels Link</label><input class="form-control" name="instagramLink" value="${OJ_APP.esc(s['Instagram Link'] || '')}" placeholder="https://instagram.com/..."></div>
           <div class="form-group full"><label class="form-label">Prefilled WhatsApp Message</label><input class="form-control" name="whatsappMessage" value="${OJ_APP.esc(s['WhatsApp Message'] || '')}"></div>
+          <div class="form-group full"><label class="form-label">Search Tags (comma-separated, e.g., print, flex, poster, tiffin)</label><input class="form-control" name="tags" value="${OJ_APP.esc(s['Tags'] || '')}" placeholder="print, banner, design"></div>
         </div>
       </form>`, [
       { label: 'Cancel', className: 'btn-secondary', onClick: () => OJ_APP.closeModal() },
@@ -391,6 +394,7 @@ window.OJ_MGMT = {
           subdepartmentId: s['Subdepartment ID'] || '', description: f.description.value,
           imageUrl: f.imageUrl.value, catalogueLink: f.catalogueLink.value,
           instagramLink: f.instagramLink.value, whatsappMessage: f.whatsappMessage.value,
+          tags: f.tags ? f.tags.value.trim() : '',
           isFeatured: String(s['Is Featured']).toUpperCase() === 'TRUE'
         });
         if (!res.ok) return OJ_APP.toast(res.error, 'error');
