@@ -269,20 +269,20 @@ window.OJ_APP = {
 
   syncFromHash() {
     const h = (location.hash || '#home').replace(/^#/, '');
-    if (h.startsWith('service/')) {
-      this.state.view = 'service-detail';
-      this.state.serviceSlug = h.slice(8);
-    } else if (h.startsWith('dashboard')) {
+    if (h.startsWith('dashboard')) {
       if (!this.state.workspace) {
         this.state.view = 'staff-login';
       } else {
         this.state.view = 'dashboard';
         this.state.activeModule = h.split('/')[1] || 'overview';
       }
-    } else if (['home', 'about', 'departments', 'services', 'gallery', 'contact', 'staff-login', 'founder-login'].includes(h)) {
+    } else if (['staff-login', 'founder-login'].includes(h)) {
       this.state.view = h;
+    } else if (window.OJ_STORE && window.OJ_STORE.parseHashRoute(h)) {
+      this.state.view = 'store';
     } else {
-      this.state.view = 'home';
+      if (window.OJ_STORE) window.OJ_STORE.state.route = 'home';
+      this.state.view = 'store';
     }
     this.render();
   },
@@ -297,25 +297,8 @@ window.OJ_APP = {
       return;
     }
 
-    // Use the clean Instagram-style public storefront for all public browsing views
-    if (window.OJ_STORE && ['home', 'about', 'departments', 'services', 'service-detail', 'gallery', 'contact'].includes(this.state.view)) {
-      // Only sync tab from route when view actually changes (prevents overwriting in-page tab clicks!)
-      if (window.OJ_STORE._lastRouteView !== this.state.view) {
-        window.OJ_STORE._lastRouteView = this.state.view;
-        if (this.state.view === 'about' || this.state.view === 'contact') window.OJ_STORE.state.tab = 'about';
-        else if (this.state.view === 'gallery') window.OJ_STORE.state.tab = 'media';
-        else if (this.state.view === 'services' || this.state.view === 'departments') window.OJ_STORE.state.tab = 'grid';
-      }
+    if (window.OJ_STORE && this.state.view === 'store') {
       window.OJ_STORE.renderShell(root);
-      if (this.state.view === 'service-detail' && this.state.serviceSlug) {
-        const { allPosts } = window.OJ_STORE.buildFeedItems();
-        const found = allPosts.find(b => b.slug === this.state.serviceSlug);
-        if (found) {
-          window.OJ_STORE._lastMap = window.OJ_STORE._lastMap || {};
-          window.OJ_STORE._lastMap[found.kind + ':' + found.id] = found;
-          window.OJ_STORE.openPostModal(found.kind + ':' + found.id);
-        }
-      }
       return;
     }
 
@@ -339,34 +322,25 @@ window.OJ_APP = {
       default: mainHtml = this.renderHome();
     }
 
-    root.innerHTML = `
-      ${bannerHtml}
-      <header class="site-header">
-        <div class="container nav-inner">
+    if (this.state.view === 'staff-login' || this.state.view === 'founder-login') {
+      root.innerHTML = `
+        ${bannerHtml}
+        <div class="auth-wrapper" style="flex-direction:column;gap:1.1rem;">
           <div class="brand" onclick="OJ_APP.navigate('home')">
-            <img class="brand-logo" src="${this.esc(logoUrl)}" alt="OJ Logo" onerror="this.src='./icons/logo.svg'">
+            <img class="brand-logo" style="width:46px;height:46px;" src="./icons/logo.svg?v=4" alt="OJ">
             <div class="brand-text">
-              <strong>${this.esc(this.getContent('company_name', 'OJ'))}</strong>
-              <span>${this.esc(this.getContent('company_full_name', 'Orb Nexus JobNst'))}</span>
+              <strong style="font-size:1.35rem;">OJ</strong>
+              <span>Orb Nexus JobNst</span>
             </div>
           </div>
-          <nav class="nav-links" id="oj-nav-links">
-            ${['home:Home', 'about:About Us', 'departments:Departments', 'services:Services', 'gallery:Gallery', 'contact:Contact Us'].map(item => {
-              const [k, label] = item.split(':');
-              return `<button class="nav-link ${this.state.view === k ? 'active' : ''}" onclick="OJ_APP.navigate('${k}')">${label}</button>`;
-            }).join('')}
-            <button class="nav-link ${this.state.view === 'staff-login' ? 'active' : ''}" onclick="OJ_APP.navigate('staff-login')">Staff Login</button>
-            <button class="nav-link ${this.state.view === 'founder-login' ? 'active' : ''}" onclick="OJ_APP.navigate('founder-login')">Founder Login</button>
-          </nav>
-          <div class="nav-actions">
-            <button class="btn btn-primary btn-sm" data-pwa-install onclick="OJ_PWA.triggerInstall()">📲 <span class="btn-text-hide">Download App</span></button>
-            <button class="mobile-menu-btn" aria-label="Menu" onclick="document.getElementById('oj-nav-links').classList.toggle('open')">☰</button>
-          </div>
-        </div>
-      </header>
+          ${this.renderLogin(this.state.view === 'founder-login' ? 'founder' : 'staff')}
+        </div>`;
+      return;
+    }
+
+    root.innerHTML = `
+      ${bannerHtml}
       <main>${mainHtml}</main>
-      ${this.renderFooter(logoUrl)}
-      <a class="wa-fab" href="${this.waLink()}" target="_blank" rel="noopener">💬 WhatsApp</a>
     `;
 
     if (this.state.view === 'home') this.startCarousel();
@@ -998,6 +972,7 @@ window.OJ_APP = {
       assets: () => window.OJ_OPS.renderAssets(container),
       expenses: () => window.OJ_OPS.renderExpenses(container),
       invoices: () => window.OJ_OPS.renderInvoices(container),
+      bookings: () => window.OJ_OPS.renderBookings(container),
       finance: () => window.OJ_OPS.renderFinance(container),
       meetings: () => window.OJ_MGMT.renderMeetings(container),
       coordination: () => window.OJ_MGMT.renderCoordination(container),

@@ -599,5 +599,83 @@ window.OJ_OPS = {
         OJ_APP.render();
       }}
     ]);
+  },
+
+  // ------------------------------------------------------------------
+  // BOOKINGS / ORDERS (from Public Storefront -> Convert to Invoice)
+  // ------------------------------------------------------------------
+  renderBookings(el) {
+    const ws = OJ_APP.state.workspace;
+    const list = ws.bookings || [];
+    const newCount = list.filter(b => b['Status'] === 'New').length;
+    const confirmedCount = list.filter(b => b['Status'] === 'Confirmed' || b['Status'] === 'In Progress').length;
+    const canEdit = OJ_APP.can('bookings', 'edit');
+
+    el.innerHTML = `
+      <div class="grid grid-3 mb-2">
+        <div class="stat-card"><div class="stat-label">Total Bookings</div><div class="stat-value">${list.length}</div></div>
+        <div class="stat-card"><div class="stat-label">New (Needs Action)</div><div class="stat-value text-rose">${newCount}</div></div>
+        <div class="stat-card"><div class="stat-label">Confirmed / Active</div><div class="stat-value text-emerald">${confirmedCount}</div></div>
+      </div>
+      <div class="table-toolbar">
+        <input class="form-control" style="width:240px;" placeholder="Search ID, customer, item…" oninput="OJ_CORE.filterRows('bk-tbl', this.value)">
+        <button class="btn btn-secondary btn-sm" onclick="OJ_OPS.exportBookingsCSV()">↓ Export CSV</button>
+      </div>
+      ${list.length ? `<div class="table-wrap"><table class="data-table" id="bk-tbl">
+        <thead><tr><th>Booking ID</th><th>Date</th><th>Profile</th><th>Item (Qty)</th><th>Customer</th><th>Pref. Date / Loc</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>${list.map(b => {
+          const phone = String(b['Customer Phone'] || '').replace(/\D+/g, '');
+          const waNum = phone.length === 10 ? '91' + phone : phone;
+          const waMsg = `Hello ${b['Customer Name']}, regarding your OJ Booking ${b['Booking ID']} for ${b['Item Title']} (Qty: ${b['Quantity']}).`;
+          return `<tr>
+            <td><code>${OJ_APP.esc(b['Booking ID'])}</code></td>
+            <td>${OJ_APP.esc(b['Booking Date'])}</td>
+            <td><strong>@${OJ_APP.esc(b['Handle'])}</strong></td>
+            <td>${OJ_APP.esc(b['Item Title'])} <span class="text-muted">×${OJ_APP.esc(b['Quantity'])}</span>${b['Notes'] ? `<br><span class="text-dim" style="font-size:0.72rem;">${OJ_APP.esc(b['Notes'])}</span>` : ''}</td>
+            <td><strong>${OJ_APP.esc(b['Customer Name'])}</strong><br><span class="text-muted">${OJ_APP.esc(b['Customer Phone'])}</span></td>
+            <td>${OJ_APP.esc(b['Preferred Date'] || '—')}<br><span class="text-muted" style="font-size:0.72rem;">${OJ_APP.esc(b['Location'] || '')}</span></td>
+            <td>${canEdit ? `<select class="form-control" style="padding:0.28rem 0.45rem;font-size:0.76rem;width:auto;" onchange="OJ_OPS.updateBookingStatus('${OJ_APP.esc(b['Booking ID'])}', this.value)">
+              ${['New', 'Confirmed', 'In Progress', 'Completed', 'Cancelled'].map(s => `<option ${b['Status'] === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>` : `<span class="badge">${OJ_APP.esc(b['Status'])}</span>`}</td>
+            <td class="flex gap-1 flex-wrap">
+              <a class="btn btn-emerald btn-sm" href="https://wa.me/${waNum}?text=${encodeURIComponent(waMsg)}" target="_blank" rel="noopener">WhatsApp</a>
+              ${OJ_APP.can('invoices', 'add') ? `<button class="btn btn-secondary btn-sm" onclick="OJ_OPS.convertBookingToInvoice('${OJ_APP.esc(b['Booking ID'])}')">Invoice</button>` : ''}
+            </td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>` : `<div class="card empty-state"><div class="empty-icon">📋</div><h4>No customer bookings yet</h4><p>When customers tap <strong>Book / Order</strong> on any public OJ post, profile, or catalogue, their booking lands right here automatically.</p></div>`}`;
+  },
+
+  async updateBookingStatus(bookingId, status) {
+    const res = await OJ_API.call('bookings.update', { bookingId, status });
+    if (!res.ok) return OJ_APP.toast(res.error, 'error');
+    await OJ_APP.refreshWorkspace(true);
+    OJ_APP.toast(`Booking ${bookingId} → ${status}`, 'success');
+  },
+
+  convertBookingToInvoice(bookingId) {
+    const b = (OJ_APP.state.workspace.bookings || []).find(x => x['Booking ID'] === bookingId);
+    if (!b) return;
+    this.openInvoiceModal();
+    setTimeout(() => {
+      const f = document.getElementById('inv-form');
+      if (!f) return;
+      f.customerName.value = b['Customer Name'] || '';
+      f.contactNumber.value = b['Customer Phone'] || '';
+      f.customerAddress.value = b['Location'] || '';
+      f.notes.value = `Booking Ref: ${b['Booking ID']}${b['Notes'] ? ' | ' + b['Notes'] : ''}`;
+      const firstRow = document.querySelector('#inv-items-tbl tbody tr');
+      if (firstRow) {
+        firstRow.querySelector('[data-f="desc"]').value = b['Item Title'] || '';
+        firstRow.querySelector('[data-f="qty"]').value = b['Quantity'] || 1;
+      }
+      this.recalcInvTotal();
+    }, 60);
+  },
+
+  exportBookingsCSV() {
+    const list = OJ_APP.state.workspace.bookings || [];
+    const cols = ['Booking ID', 'Booking Date', 'Handle', 'Profile Name', 'Item Title', 'Quantity', 'Customer Name', 'Customer Phone', 'Preferred Date', 'Location', 'Notes', 'Status'];
+    OJ_APP.exportCSV('OJ_Bookings.csv', cols, list.map(b => cols.map(c => b[c] || '')));
   }
 };

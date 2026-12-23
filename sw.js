@@ -1,17 +1,17 @@
 /**
- * OJ — Orb Nexus JobNst Service Worker
- * Handles static precaching, offline fallback, network-first API requests,
- * and smooth update notifications.
+ * OJ — Orb Nexus JobNst Service Worker v2.0.0
+ * Network-first for HTML/CSS/JS so updates appear immediately on a single normal reload,
+ * falling back cleanly to cache when offline.
  */
-const OJ_CACHE_NAME = 'oj-pwa-v1.5.0';
+const OJ_CACHE_NAME = 'oj-pwa-v2.0.0';
 const STATIC_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './css/styles.css',
   './js/data.js',
-  './js/api.js',
   './js/charts.js',
+  './js/api.js',
   './js/pwa.js',
   './js/storefront.js',
   './js/app.js',
@@ -19,6 +19,7 @@ const STATIC_ASSETS = [
   './js/modules-ops.js',
   './js/modules-mgmt.js',
   './icons/logo.svg',
+  './icons/favicon-64.png',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
@@ -41,9 +42,7 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('fetch', (event) => {
@@ -51,29 +50,26 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Always use network-first for Google Apps Script API / Drive URLs
   if (url.hostname.includes('script.google.com') ||
       url.hostname.includes('script.googleusercontent.com') ||
-      url.hostname.includes('drive.google.com')) {
+      url.hostname.includes('drive.google.com') ||
+      url.hostname.includes('nominatim.openstreetmap.org')) {
     event.respondWith(fetch(req).catch(() => caches.match(req)));
     return;
   }
 
-  // Same-origin static assets: stale-while-revalidate
+  // Same-origin: network-first for fresh updates on normal reload, cache fallback offline
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        const fetched = fetch(req)
-          .then((res) => {
-            if (res && res.status === 200) {
-              const copy = res.clone();
-              caches.open(OJ_CACHE_NAME).then((cache) => cache.put(req, copy));
-            }
-            return res;
-          })
-          .catch(() => cached || caches.match('./index.html'));
-        return cached || fetched;
-      })
+      fetch(req)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(OJ_CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then((c) => c || caches.match('./index.html')))
     );
   }
 });

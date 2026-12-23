@@ -1,25 +1,28 @@
 /**
- * OJ — Orb Nexus JobNst
- * Polished Instagram-Style Public Platform:
- * - True neutral dark mode (logo orb & real media stand out cleanly)
- * - Working Feed / Grid / Media / About tabs (never overwritten by route sync)
- * - Location-based & Near Me filtering (Jammu & Kashmir, Global, custom city, GPS)
- * - Universal #tag instant search across posts & Drive media
- * - Interactive Like, Save, Share & direct WhatsApp Enquiry
- * - Internal admin/corporate departments neatly hidden inside Founder/Staff Login
+ * OJ — Orb Nexus JobNst v2.0
+ * Multi-Profile Instagram-Style Platform:
+ * - True Home Feed (only posts from followed @profiles; smart Discover card on first visit)
+ * - Dedicated Profiles (#/@handle) + Shareable Catalogues (#catalog/@handle)
+ * - Dedicated Multi-Image Post Galleries (#post/<id>) with carousel & share links
+ * - Real Instagram Search (#search) with grouped autocomplete + Recent Searches
+ * - Compact Location / Near Me selector
+ * - Book / Order Now flow saved directly to Google Sheets + My Bookings
+ * - Desktop Left Icon Rail + Right Suggestions + Mobile 5-Icon Bottom Bar
  */
 window.OJ_STORE = {
   state: {
-    tab: 'feed',       // feed | grid | media | about
+    route: 'home',        // home | search | explore | businesses | saved | profile | user-profile | catalog | post
+    handle: '',
+    postId: '',
     query: '',
-    activeTag: '',
     activeLocation: '',
     userCity: '',
-    geoStatus: ''
+    bizTab: 'customer',   // customer | all
+    savedTab: 'posts',    // posts | bookings
+    profileTab: 'posts',  // posts | about
+    carouselIdx: {}       // postId -> active slide index
   },
-  _lastRouteView: '',
 
-  // Internal/back-office subdepartments kept off the customer home feed
   HIDDEN_INTERNAL_SUBS: [
     'marketing & advertising',
     'public relations & outreach',
@@ -28,7 +31,9 @@ window.OJ_STORE = {
     'promotion analysis'
   ],
 
-  SERVICE_ICONS: {
+  FLAGSHIP_HANDLES: ['ojkhandarutsavhub', 'ojhome', 'ojprintstudio', 'ojtiffin', 'ojmotocare'],
+
+  ICONS: {
     'khandar': '🏔️', 'home': '🏠', 'real estate': '🏘️', 'apartments': '🏢',
     'nursery': '🌱', 'laundry': '🧺', 'travel': '✈️', 'print': '🖨️',
     'photo': '📸', 'content': '🎬', 'tiffin': '🍱', 'arabian': '🍽️',
@@ -37,31 +42,43 @@ window.OJ_STORE = {
     'online trading': '💹'
   },
 
-  DEFAULT_LOCATIONS: {
-    'khandar': 'Jammu & Kashmir',
-    'oj home': 'Global',
-    'print studio': 'All Locations',
-    'tiffin': 'All Locations',
-    'moto care': 'All Locations'
-  },
-
   pickIcon(name) {
     const low = String(name || '').toLowerCase();
-    for (const [k, ico] of Object.entries(this.SERVICE_ICONS)) {
-      if (low.includes(k)) return ico;
-    }
+    for (const [k, ico] of Object.entries(this.ICONS)) if (low.includes(k)) return ico;
     return '◆';
   },
 
-  getSavedSet(key) {
-    try { return new Set(JSON.parse(localStorage.getItem(key) || '[]')); } catch (e) { return new Set(); }
+  slugHandle(name) {
+    return String(name || 'oj').toLowerCase().replace(/[^a-z0-9]+/g, '') || 'oj';
   },
-  toggleSaved(key, id) {
-    const set = this.getSavedSet(key);
-    if (set.has(id)) set.delete(id); else set.add(id);
-    localStorage.setItem(key, JSON.stringify(Array.from(set)));
-    return set.has(id);
+
+  getLS(key, fallback) {
+    try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
   },
+  setLS(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+  },
+
+  getFollows() { return new Set(this.getLS('oj_follows_v2', [])); },
+  isFollowing(handle) { return this.getFollows().has(handle); },
+  toggleFollow(handle, rerender) {
+    const h = String(handle || '').toLowerCase().replace(/^@/, '');
+    const set = this.getFollows();
+    let nowFollowing = false;
+    if (set.has(h)) set.delete(h); else { set.add(h); nowFollowing = true; }
+    this.setLS('oj_follows_v2', Array.from(set));
+    OJ_APP.toast(nowFollowing ? `Following @${h}` : `Unfollowed @${h}`, 'info');
+    if (rerender !== false) this.renderCurrent();
+  },
+
+  getRecentSearches() { return this.getLS('oj_recent_searches', []); },
+  saveRecentSearch(q) {
+    const clean = String(q || '').trim();
+    if (clean.length < 2) return;
+    const list = [clean].concat(this.getRecentSearches().filter(x => x.toLowerCase() !== clean.toLowerCase())).slice(0, 6);
+    this.setLS('oj_recent_searches', list);
+  },
+  clearRecentSearches() { this.setLS('oj_recent_searches', []); this.renderSearchContent(); },
 
   parseTags(raw, fallbackWords) {
     const stop = new Set(['oj', 'and', 'the', 'for', 'with', 'img', 'image', 'photo', 'department', 'dept', 'to', 'others', 'service', 'gallery', 'homepage']);
@@ -75,541 +92,883 @@ window.OJ_STORE = {
     return Array.from(set).slice(0, 8);
   },
 
-  inferLocation(name, explicitLoc, area) {
-    if (explicitLoc && String(explicitLoc).trim()) return String(explicitLoc).trim();
-    if (area && String(area).trim()) return String(area).trim();
-    const low = String(name || '').toLowerCase();
-    for (const [k, loc] of Object.entries(this.DEFAULT_LOCATIONS)) {
-      if (low.includes(k)) return loc;
-    }
-    return 'All Locations';
-  },
-
-  buildFeedItems() {
-    const pd = OJ_APP.state.publicData || { departments: [], subdepartments: [], services: [], images: [] };
+  // ------------------------------------------------------------------
+  // UNIFIED DATA MODEL: PROFILES (@handle) & POSTS
+  // ------------------------------------------------------------------
+  buildDirectory() {
+    const pd = OJ_APP.state.publicData || { departments: [], subdepartments: [], services: [], images: [], posts: [] };
     const subMap = {};
     (pd.subdepartments || []).forEach(s => { subMap[s.id] = s; });
 
-    // Real uploaded Drive media posts appear FIRST (just like Instagram!)
-    const mediaPosts = (pd.images || [])
+    const profilesMap = {};
+
+    // Always include official umbrella @oj profile
+    profilesMap['oj'] = {
+      handle: 'oj',
+      name: OJ_APP.getContent('company_full_name', 'Orb Nexus JobNst'),
+      bio: OJ_APP.getContent('company_concept', window.OJ_DATA.company.concept),
+      location: 'Global',
+      avatarUrl: './icons/logo.svg?v=4',
+      isSvgAvatar: true,
+      icon: 'OJ',
+      catalogueLink: OJ_APP.getContent('catalogue_main', ''),
+      instagramLink: OJ_APP.getContent('instagram_main', ''),
+      whatsappNumber: OJ_APP.getContent('whatsapp_number', '6005753920'),
+      isFlagship: false,
+      isVerified: true
+    };
+
+    // Build customer-facing profile for every non-internal service/subdepartment
+    (pd.services || []).forEach(s => {
+      if (this.HIDDEN_INTERNAL_SUBS.includes(String(s.name || '').toLowerCase().trim())) return;
+      const sub = subMap[s.subdepartmentId] || {};
+      const handle = String(s.handle || this.slugHandle(s.name)).toLowerCase().replace(/[^a-z0-9_]/g, '');
+      const loc = s.location || sub.area || (handle.includes('khandar') ? 'Jammu & Kashmir' : (handle === 'ojhome' ? 'Global' : 'All Locations'));
+      const imgUrl = OJ_APP.normalizeImgUrl(s.imageUrl || sub.imageUrl || '');
+      profilesMap[handle] = {
+        handle,
+        name: s.name,
+        bio: s.description || `Official OJ profile for ${s.name}.`,
+        location: loc,
+        avatarUrl: imgUrl,
+        icon: this.pickIcon(s.name),
+        catalogueLink: s.catalogueLink || OJ_APP.getContent('catalogue_main', ''),
+        instagramLink: s.instagramLink || OJ_APP.getContent('instagram_main', ''),
+        whatsappNumber: OJ_APP.getContent('whatsapp_number', '6005753920'),
+        isFlagship: !!s.isFeatured || this.FLAGSHIP_HANDLES.includes(handle),
+        isVerified: true
+      };
+    });
+
+    const posts = [];
+
+    // 1. Explicit published Posts (multi-image carousel) from Founder Post Studio
+    (pd.posts || []).forEach(p => {
+      const h = String(p.handle || 'oj').toLowerCase().replace(/^@/, '');
+      const prof = profilesMap[h] || profilesMap['oj'];
+      const imgs = (Array.isArray(p.images) ? p.images : []).map(u => OJ_APP.normalizeImgUrl(u)).filter(Boolean);
+      const tags = this.parseTags(p.tags, [p.title, p.caption, prof.name]);
+      posts.push({
+        id: String(p.id),
+        source: 'post',
+        handle: prof.handle,
+        profileName: p.profileName || prof.name,
+        profileAvatar: prof.avatarUrl,
+        profileIcon: prof.icon,
+        title: p.title,
+        caption: p.caption || p.title,
+        images: imgs,
+        tags,
+        location: p.location || prof.location || 'All Locations',
+        priceLabel: p.priceLabel || '',
+        catalogueLink: p.catalogueLink || prof.catalogueLink || '',
+        instagramLink: p.instagramLink || prof.instagramLink || '',
+        whatsappNumber: p.whatsappNumber || prof.whatsappNumber || '6005753920',
+        isFeatured: !!p.isFeatured,
+        createdAt: p.createdAt || '',
+        searchBlob: `${p.title} ${p.caption} ${prof.name} @${prof.handle} ${p.location || ''} ${tags.join(' ')}`.toLowerCase()
+      });
+    });
+
+    // 2. Drive-synced Website Images (gallery / homepage / service / department)
+    (pd.images || [])
       .filter(i => String(i['Category'] || '').toLowerCase() !== 'logo' && String(i['Is Active'] || 'TRUE').toUpperCase() !== 'FALSE')
-      .map(i => {
-        const cat = String(i['Category'] || 'post').toLowerCase();
+      .forEach(i => {
         const title = String(i['Title'] || 'OJ Update');
-        const loc = this.inferLocation(title, i['Location'], '');
-        const tags = this.parseTags(i['Tags'], [title, i['Alt Text'], cat]);
-        return {
-          kind: 'media',
-          id: i['Image ID'] || title,
-          category: cat,
+        const imgUrl = OJ_APP.normalizeImgUrl(i['Image URL'] || '');
+        if (!imgUrl) return;
+        const cat = String(i['Category'] || 'gallery').toLowerCase();
+        // Match image to a profile if filename/tags mention one
+        let matched = profilesMap['oj'];
+        const normTitle = title.toLowerCase().replace(/[^a-z0-9]/g, '');
+        Object.values(profilesMap).forEach(pr => {
+          if (pr.handle === 'oj') return;
+          const shortKey = pr.handle.replace(/^oj/, '');
+          if (shortKey.length >= 4 && normTitle.includes(shortKey)) matched = pr;
+        });
+        const tags = this.parseTags(i['Tags'], [title, i['Alt Text'], cat, matched.name]);
+        posts.push({
+          id: String(i['Image ID'] || this.slugHandle(title)),
+          source: 'media',
+          handle: matched.handle,
+          profileName: matched.name,
+          profileAvatar: matched.avatarUrl,
+          profileIcon: matched.icon,
           title,
-          location: loc,
-          description: i['Alt Text'] && i['Alt Text'] !== title ? i['Alt Text'] : `Latest update from OJ — ${title}`,
-          imageUrl: OJ_APP.normalizeImgUrl(i['Image URL'] || ''),
-          catalogueLink: OJ_APP.getContent('catalogue_main', ''),
-          instagramLink: OJ_APP.getContent('instagram_main', ''),
-          whatsappMessage: `Hello OJ, I saw "${title}" and would like more details.`,
+          caption: (i['Alt Text'] && i['Alt Text'] !== title) ? i['Alt Text'] : `${title} — shared by @${matched.handle}.`,
+          images: [imgUrl],
+          tags,
+          location: i['Location'] || matched.location || 'All Locations',
+          priceLabel: '',
+          catalogueLink: matched.catalogueLink || '',
+          instagramLink: matched.instagramLink || '',
+          whatsappNumber: matched.whatsappNumber || '6005753920',
           isFeatured: cat === 'homepage',
-          tags,
           createdAt: i['Created At'] || '',
-          searchBlob: `${title} ${cat} ${loc} ${i['Alt Text'] || ''} ${tags.join(' ')}`.toLowerCase(),
-          icon: '📸'
-        };
+          searchBlob: `${title} ${matched.name} @${matched.handle} ${cat} ${i['Location'] || ''} ${tags.join(' ')}`.toLowerCase()
+        });
       });
 
-    // Customer-facing business posts (hides internal corporate promotion/admin sub-units)
-    const servicePosts = (pd.services || [])
-      .filter(s => !this.HIDDEN_INTERNAL_SUBS.includes(String(s.name || '').toLowerCase().trim()))
-      .map(s => {
-        const sub = subMap[s.subdepartmentId] || {};
-        const loc = this.inferLocation(s.name, s.location, sub.area);
-        const imgUrl = OJ_APP.normalizeImgUrl(s.imageUrl || sub.imageUrl || '');
-        const tags = this.parseTags(s.tags, [s.name]);
-        return {
-          kind: 'service',
-          id: s.id,
-          slug: s.slug,
-          title: s.name,
-          location: loc,
-          description: s.description || `Explore ${s.name} by OJ — message us directly on WhatsApp for details.`,
-          imageUrl: imgUrl,
-          catalogueLink: s.catalogueLink || OJ_APP.getContent('catalogue_main', ''),
-          instagramLink: s.instagramLink || OJ_APP.getContent('instagram_main', ''),
-          whatsappMessage: s.whatsappMessage || `Hello OJ, I would like to enquire about ${s.name}.`,
-          isFeatured: !!s.isFeatured,
-          hasRealImage: !!imgUrl,
-          tags,
-          searchBlob: `${s.name} ${loc} ${s.description || ''} ${tags.join(' ')}`.toLowerCase(),
-          icon: this.pickIcon(s.name)
-        };
+    // 3. One showcase card per customer-facing business profile (ensures every profile has a browseable post/item)
+    Object.values(profilesMap).forEach(pr => {
+      if (pr.handle === 'oj') return;
+      const alreadyHas = posts.some(p => p.handle === pr.handle);
+      if (alreadyHas && !pr.isFlagship) return;
+      const tags = this.parseTags('', [pr.name, pr.location]);
+      posts.push({
+        id: 'biz-' + pr.handle,
+        source: 'profile-card',
+        handle: pr.handle,
+        profileName: pr.name,
+        profileAvatar: pr.avatarUrl,
+        profileIcon: pr.icon,
+        title: pr.name,
+        caption: pr.bio,
+        images: pr.avatarUrl ? [pr.avatarUrl] : [],
+        tags,
+        location: pr.location,
+        priceLabel: '',
+        catalogueLink: pr.catalogueLink,
+        instagramLink: pr.instagramLink,
+        whatsappNumber: pr.whatsappNumber,
+        isFeatured: pr.isFlagship,
+        createdAt: '',
+        searchBlob: `${pr.name} @${pr.handle} ${pr.bio} ${pr.location} ${tags.join(' ')}`.toLowerCase()
       });
-
-    // Sort: real photos first, then featured flagships (Khandar Utsav, OJ Home, Print Studio)
-    servicePosts.sort((a, b) => {
-      if (a.hasRealImage !== b.hasRealImage) return b.hasRealImage ? 1 : -1;
-      if (a.isFeatured !== b.isFeatured) return b.isFeatured ? 1 : -1;
-      return 0;
     });
 
-    const allPosts = mediaPosts.concat(servicePosts);
-    return { mediaPosts, servicePosts, allPosts };
+    const profiles = Object.values(profilesMap);
+    return { profiles, profilesMap, posts };
   },
 
-  collectLocations(items) {
-    const set = new Set();
-    items.forEach(it => {
-      if (it.location && it.location !== 'All Locations') set.add(it.location);
-    });
-    return Array.from(set);
+  shareUrl(pathHash) {
+    return `${location.origin}${location.pathname}${pathHash}`;
   },
 
-  collectTopTags(items) {
-    const counts = {};
-    items.forEach(it => it.tags.forEach(t => { counts[t] = (counts[t] || 0) + 1; }));
-    return Object.entries(counts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 14)
-      .map(x => x[0]);
-  },
-
-  filterAndRank(items) {
-    const q = this.state.query.trim().toLowerCase().replace(/^#/, '');
-    const tag = this.state.activeTag.toLowerCase();
-    const loc = this.state.activeLocation.toLowerCase();
-
-    const filtered = items.filter(it => {
-      if (tag && !it.tags.includes(tag) && !it.searchBlob.includes(tag)) return false;
-      if (q && !it.searchBlob.includes(q)) return false;
-      if (loc && loc !== 'near') {
-        const itLoc = String(it.location || '').toLowerCase();
-        if (itLoc !== loc && itLoc !== 'global') return false;
-      }
-      return true;
-    });
-
-    // Prioritize exact selected location above Global when a specific region is chosen
-    if (loc && loc !== 'near') {
-      filtered.sort((a, b) => {
-        const ae = String(a.location || '').toLowerCase() === loc ? 1 : 0;
-        const be = String(b.location || '').toLowerCase() === loc ? 1 : 0;
-        return be - ae;
-      });
-    }
-
-    // If Near Me / userCity detected, boost matching local posts to the top
-    if (this.state.userCity) {
-      const city = this.state.userCity.toLowerCase();
-      filtered.sort((a, b) => {
-        const am = String(a.location || '').toLowerCase().includes(city) || String(a.searchBlob).includes(city) ? 1 : 0;
-        const bm = String(b.location || '').toLowerCase().includes(city) || String(b.searchBlob).includes(city) ? 1 : 0;
-        return bm - am;
-      });
-    }
-    return filtered;
-  },
-
-  detectNearMe() {
-    if (!navigator.geolocation) {
-      OJ_APP.toast('Location detection is not supported on this device. Pick a location manually.', 'info');
-      return;
-    }
-    this.state.geoStatus = 'Locating…';
-    OJ_APP.toast('Finding posts near you…', 'info');
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const { latitude, longitude } = pos.coords;
-          const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=8`);
-          const data = await r.json();
-          const addr = data.address || {};
-          const region = addr.state || addr.city || addr.county || addr.district || '';
-          if (region) {
-            this.state.userCity = region;
-            this.state.activeLocation = 'near';
-            OJ_APP.toast(`Showing content prioritized for ${region}`, 'success');
-          } else {
-            OJ_APP.toast('Location detected — showing Global & All Locations posts.', 'info');
-          }
-        } catch (e) {
-          OJ_APP.toast('Could not resolve city name — showing all OJ posts.', 'info');
-        }
-        this.state.geoStatus = '';
-        this.renderDynamic();
-      },
-      () => {
-        this.state.geoStatus = '';
-        OJ_APP.toast('Location permission declined — choose a region pill instead.', 'info');
-      },
-      { timeout: 8000 }
-    );
-  },
-
-  setTab(tab) {
-    this.state.tab = tab;
-    this.renderShell(document.getElementById('oj-root'));
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  },
-
-  setTag(tag) {
-    this.state.activeTag = (this.state.activeTag === tag) ? '' : tag;
-    if (this.state.tab === 'about') this.state.tab = 'grid';
-    this.renderDynamic();
-  },
-
-  setLocation(loc) {
-    if (loc === 'near') { this.detectNearMe(); return; }
-    this.state.activeLocation = (this.state.activeLocation === loc) ? '' : loc;
-    this.renderDynamic();
-  },
-
-  onSearch(val) {
-    this.state.query = val;
-    if (this.state.tab === 'about' && val.trim()) this.state.tab = 'grid';
-    this.renderDynamic();
-  },
-
-  focusSearch() {
-    if (this.state.tab === 'about') { this.state.tab = 'grid'; this.renderShell(document.getElementById('oj-root')); }
-    const inp = document.getElementById('ig-search-input');
-    if (inp) { inp.focus(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
-  },
-
-  clearFilters() {
-    this.state.query = '';
-    this.state.activeTag = '';
-    this.state.activeLocation = '';
-    const inp = document.getElementById('ig-search-input');
-    if (inp) inp.value = '';
-    this.renderDynamic();
-  },
-
-  toggleLike(key, btn) {
-    const liked = this.toggleSaved('oj_liked_posts', key);
-    if (btn) {
-      btn.textContent = liked ? '♥' : '♡';
-      btn.classList.toggle('is-liked', liked);
-    }
-  },
-
-  toggleBookmark(key, btn) {
-    const saved = this.toggleSaved('oj_saved_posts', key);
-    if (btn) {
-      btn.textContent = saved ? '★' : '☆';
-      btn.classList.toggle('is-saved', saved);
-    }
-    OJ_APP.toast(saved ? 'Saved to your bookmarks.' : 'Removed from bookmarks.', 'info');
-  },
-
-  async sharePost(title, slug) {
-    const url = location.origin + location.pathname + (slug ? '#service/' + slug : '#home');
+  async copyLink(pathHash, label) {
+    const url = this.shareUrl(pathHash);
     try {
       if (navigator.share) {
-        await navigator.share({ title: `OJ — ${title}`, text: `Check out ${title} on OJ (Orb Nexus JobNst)`, url });
+        await navigator.share({ title: `OJ — ${label}`, url });
       } else {
         await navigator.clipboard.writeText(url);
-        OJ_APP.toast('Link copied to clipboard!', 'success');
+        OJ_APP.toast('Share link copied!', 'success');
       }
-    } catch (e) {}
+    } catch (e) {
+      try { await navigator.clipboard.writeText(url); OJ_APP.toast('Share link copied!', 'success'); } catch (e2) { OJ_APP.toast(url, 'info'); }
+    }
   },
 
+  // ------------------------------------------------------------------
+  // ROUTING HELPERS
+  // ------------------------------------------------------------------
+  go(route, extra) {
+    extra = extra || {};
+    this.state.route = route;
+    if (route === 'user-profile') {
+      this.state.handle = String(extra.handle || 'oj').toLowerCase().replace(/^@/, '');
+      location.hash = '#/@' + this.state.handle;
+    } else if (route === 'catalog') {
+      this.state.handle = String(extra.handle || 'oj').toLowerCase().replace(/^@/, '');
+      location.hash = '#catalog/@' + this.state.handle;
+    } else if (route === 'post') {
+      this.state.postId = String(extra.postId || '');
+      location.hash = '#post/' + this.state.postId;
+    } else {
+      location.hash = '#' + route;
+    }
+    this.renderCurrent();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  },
+
+  parseHashRoute(h) {
+    const clean = String(h || 'home').replace(/^#/, '');
+    if (clean.startsWith('/@')) {
+      this.state.route = 'user-profile';
+      this.state.handle = clean.slice(2).toLowerCase();
+      return true;
+    }
+    if (clean.startsWith('catalog/@')) {
+      this.state.route = 'catalog';
+      this.state.handle = clean.slice(9).toLowerCase();
+      return true;
+    }
+    if (clean.startsWith('post/')) {
+      this.state.route = 'post';
+      this.state.postId = clean.slice(5);
+      return true;
+    }
+    if (clean.startsWith('service/')) {
+      const slug = clean.slice(8).replace(/-/g, '');
+      this.state.route = 'user-profile';
+      this.state.handle = slug;
+      return true;
+    }
+    if (['home', 'search', 'explore', 'businesses', 'saved', 'profile'].includes(clean)) {
+      this.state.route = clean;
+      return true;
+    }
+    if (clean === 'about' || clean === 'contact') {
+      this.state.route = 'profile';
+      this.state.profileTab = 'about';
+      return true;
+    }
+    if (clean === 'gallery') {
+      this.state.route = 'explore';
+      return true;
+    }
+    if (clean === 'departments' || clean === 'services') {
+      this.state.route = 'businesses';
+      return true;
+    }
+    return false;
+  },
+
+  // ------------------------------------------------------------------
+  // SHELL: Desktop Left Rail + Center + Right Suggestions + Mobile Bottom Bar
+  // ------------------------------------------------------------------
   renderShell(root) {
     if (!root) return;
-    // Always use the faithful borderless vector white-on-orb SVG by default for crisp rendering
-    const logoUrl = './icons/logo.svg?v=4';
-    const mode = window.OJ_API.getMode();
-    const bannerHtml = mode === 'local'
-      ? `<div class="mode-banner">Local Preview Mode — Connect Google Apps Script URL in Founder Settings for live sync.</div>`
-      : '';
-    const { mediaPosts, servicePosts } = this.buildFeedItems();
+    const { profiles, profilesMap, posts } = this.buildDirectory();
+    this._dir = { profiles, profilesMap, posts };
+    this._postMap = {};
+    posts.forEach(p => { this._postMap[p.id] = p; });
 
-    const highlights = [
-      { label: 'All', tag: '', icon: '✨', img: '' },
-      { label: 'Khandar', tag: 'khandar', icon: '🏔️', img: (servicePosts.find(b => b.searchBlob.includes('khandar')) || {}).imageUrl || '' },
-      { label: 'OJ Home', tag: 'home', icon: '🏠', img: (servicePosts.find(b => b.searchBlob.includes('oj home')) || {}).imageUrl || '' },
-      { label: 'Print', tag: 'print', icon: '🖨️', img: (servicePosts.find(b => b.searchBlob.includes('print')) || {}).imageUrl || '' },
-      { label: 'Tiffin', tag: 'tiffin', icon: '🍱', img: (servicePosts.find(b => b.searchBlob.includes('tiffin')) || {}).imageUrl || '' },
-      { label: 'Moto', tag: 'moto', icon: '🏍️', img: (servicePosts.find(b => b.searchBlob.includes('moto')) || {}).imageUrl || '' },
-      { label: 'Travel', tag: 'travel', icon: '✈️', img: (servicePosts.find(b => b.searchBlob.includes('travel')) || {}).imageUrl || '' }
+    const r = this.state.route;
+    const isWide = ['explore', 'profile', 'user-profile', 'catalog', 'businesses', 'saved'].includes(r);
+    const follows = this.getFollows();
+    const suggested = profiles.filter(p => p.handle !== 'oj' && !follows.has(p.handle))
+      .sort((a, b) => (b.isFlagship ? 1 : 0) - (a.isFlagship ? 1 : 0))
+      .slice(0, 5);
+
+    const navItems = [
+      { id: 'home', ico: '⌂', label: 'Home' },
+      { id: 'search', ico: '⌕', label: 'Search' },
+      { id: 'explore', ico: '▦', label: 'Explore' },
+      { id: 'businesses', ico: '◈', label: 'Businesses' },
+      { id: 'saved', ico: '☆', label: 'Saved' },
+      { id: 'profile', ico: '◉', label: 'Profile' }
     ];
 
+    const mode = window.OJ_API.getMode();
+    const banner = mode === 'local' ? `<div class="mode-banner">Local Preview Mode — Connect GAS URL in Founder Settings for live Sheets & Drive.</div>` : '';
+
     root.innerHTML = `
-      ${bannerHtml}
-      <header class="ig-header">
-        <div class="ig-header-inner">
-          <div class="brand" onclick="OJ_STORE.clearFilters();OJ_STORE.setTab('feed')">
-            <img class="brand-logo" style="width:36px;height:36px;" src="${logoUrl}" alt="OJ">
-            <div class="brand-text">
-              <strong style="font-size:1.1rem;">OJ</strong>
-            </div>
-          </div>
-          <div class="ig-search-wrap">
-            <span class="ig-search-icon">🔍</span>
-            <input id="ig-search-input" class="ig-search-input" type="search" value="${OJ_APP.esc(this.state.query)}"
-              placeholder="Search print, home, tiffin, #tag…" oninput="OJ_STORE.onSearch(this.value)">
-          </div>
-          <button class="ig-icon-btn" aria-label="Menu" onclick="OJ_STORE.openPortalMenu()">☰</button>
-        </div>
-      </header>
-
-      <main class="ig-shell">
-        <section class="ig-profile">
-          <div class="ig-avatar-ring" onclick="OJ_STORE.clearFilters();OJ_STORE.setTab('feed')" style="cursor:pointer;">
-            <div class="ig-avatar-inner">
-              <img src="${logoUrl}" alt="OJ — Orb Nexus JobNst">
-            </div>
-          </div>
-          <div class="ig-profile-info">
-            <div class="ig-handle-row">
-              <h1 class="ig-handle">${OJ_APP.esc(OJ_APP.getContent('company_full_name', 'Orb Nexus JobNst'))}</h1>
-              <span class="ig-verified" title="Official OJ Account">✓</span>
-            </div>
-            <div class="ig-stats">
-              <span><strong>${servicePosts.length}</strong> services</span>
-              <span><strong>${mediaPosts.length}</strong> posts</span>
-              <span><strong>WA</strong> ${OJ_APP.esc(OJ_APP.getContent('whatsapp_number', '6005753920'))}</span>
-            </div>
-            <p class="ig-bio">${OJ_APP.esc(OJ_APP.getContent('company_concept', window.OJ_DATA.company.concept))}</p>
-            <div class="ig-profile-actions">
-              <a class="btn btn-emerald btn-sm" href="${OJ_APP.waLink()}" target="_blank" rel="noopener">WhatsApp</a>
-              <button class="btn btn-primary btn-sm" data-pwa-install onclick="OJ_PWA.triggerInstall()">Download OJ App</button>
-              <button class="btn btn-ghost btn-sm" onclick="OJ_STORE.openPortalMenu()">Login</button>
-            </div>
-          </div>
-        </section>
-
-        <section class="ig-highlights" id="ig-highlights">
-          ${highlights.map(h => `
-            <button class="ig-story ${this.state.activeTag === h.tag ? 'active' : ''}" onclick="OJ_STORE.setTag('${h.tag}')">
-              <div class="ig-story-ring">
-                <div class="ig-story-inner">
-                  ${h.img ? `<img src="${OJ_APP.esc(h.img)}" alt="${OJ_APP.esc(h.label)}">` : h.icon}
-                </div>
+      ${banner}
+      <div class="ig-app">
+        <aside class="ig-rail" aria-label="Main navigation">
+          <div>
+            <div class="ig-rail-brand">
+              <div class="brand" onclick="OJ_STORE.go('home')">
+                <img class="brand-logo" src="./icons/logo.svg?v=4" alt="OJ">
+                <div class="brand-text"><strong>OJ</strong><span>Orb Nexus JobNst</span></div>
               </div>
-              <span class="ig-story-label">${OJ_APP.esc(h.label)}</span>
-            </button>`).join('')}
-        </section>
+            </div>
+            <nav class="ig-rail-nav">
+              ${navItems.map(n => `
+                <button class="ig-rail-item ${r === n.id ? 'active' : ''}" onclick="OJ_STORE.go('${n.id}')">
+                  <span class="ig-rail-ico">${n.ico}</span><span>${n.label}</span>
+                </button>`).join('')}
+              <a class="ig-rail-item" href="${OJ_APP.waLink()}" target="_blank" rel="noopener">
+                <span class="ig-rail-ico">✆</span><span>WhatsApp</span>
+              </a>
+            </nav>
+          </div>
+          <div class="ig-rail-foot">
+            <button class="ig-rail-item" data-pwa-install onclick="OJ_PWA.triggerInstall()">
+              <span class="ig-rail-ico">↓</span><span>Install App</span>
+            </button>
+            <button class="ig-rail-item" onclick="OJ_STORE.openPortalMenu()">
+              <span class="ig-rail-ico">☰</span><span>Portal / Login</span>
+            </button>
+          </div>
+        </aside>
 
-        <div class="ig-tabs">
-          <button class="ig-tab ${this.state.tab === 'feed' ? 'active' : ''}" onclick="OJ_STORE.setTab('feed')">☰ Feed</button>
-          <button class="ig-tab ${this.state.tab === 'grid' ? 'active' : ''}" onclick="OJ_STORE.setTab('grid')">▦ Grid</button>
-          <button class="ig-tab ${this.state.tab === 'media' ? 'active' : ''}" onclick="OJ_STORE.setTab('media')">▣ Media</button>
-          <button class="ig-tab ${this.state.tab === 'about' ? 'active' : ''}" onclick="OJ_STORE.setTab('about')">ⓘ About</button>
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;">
+          <header class="ig-mobile-top">
+            <div class="brand" onclick="OJ_STORE.go('home')">
+              <img class="brand-logo" style="width:32px;height:32px;" src="./icons/logo.svg?v=4" alt="OJ">
+              <div class="brand-text"><strong style="font-size:1rem;">OJ</strong></div>
+            </div>
+            <div class="flex items-center gap-1">
+              ${this.renderLocationDropdown()}
+              <button class="ig-icon-btn" onclick="OJ_STORE.openPortalMenu()" aria-label="Menu">☰</button>
+            </div>
+          </header>
+
+          <div class="ig-main-wrap">
+            <main class="ig-center ${isWide ? 'wide' : ''}" id="oj-store-main"></main>
+            ${r === 'home' ? `
+              <aside class="ig-right-rail">
+                <div class="card mb-2" style="padding:1rem;">
+                  <div class="flex justify-between items-center mb-1">
+                    <span class="text-muted" style="font-size:0.78rem;font-weight:700;">Suggested OJ Profiles</span>
+                    <button style="background:none;border:none;color:#f5f5f5;font-size:0.74rem;font-weight:700;cursor:pointer;" onclick="OJ_STORE.go('businesses')">See All</button>
+                  </div>
+                  ${suggested.length ? suggested.map(p => this.renderProfileRow(p)).join('') : `<p class="text-muted mb-0" style="font-size:0.8rem;">You are following all suggested profiles.</p>`}
+                </div>
+                <div class="card" style="padding:1rem;">
+                  <strong style="font-size:0.84rem;display:block;margin-bottom:0.25rem;">Get the OJ Android App</strong>
+                  <p class="text-muted" style="font-size:0.76rem;margin:0 0 0.7rem;">Install OJ directly from Chrome — no APK or Play Store needed.</p>
+                  <button class="btn btn-primary btn-sm w-full" data-pwa-install onclick="OJ_PWA.triggerInstall()">Download OJ App</button>
+                </div>
+              </aside>` : ''}
+          </div>
         </div>
 
-        <div id="ig-dynamic-area"></div>
-      </main>
+        <nav class="ig-bottom-nav" aria-label="Mobile navigation">
+          <button class="ig-bnav-btn ${r === 'home' ? 'active' : ''}" onclick="OJ_STORE.go('home')"><span class="ico">⌂</span><span>Home</span></button>
+          <button class="ig-bnav-btn ${r === 'search' ? 'active' : ''}" onclick="OJ_STORE.go('search')"><span class="ico">⌕</span><span>Search</span></button>
+          <button class="ig-bnav-btn ${r === 'explore' ? 'active' : ''}" onclick="OJ_STORE.go('explore')"><span class="ico">▦</span><span>Explore</span></button>
+          <button class="ig-bnav-btn ${r === 'saved' ? 'active' : ''}" onclick="OJ_STORE.go('saved')"><span class="ico">☆</span><span>Saved</span></button>
+          <button class="ig-bnav-btn ${r === 'profile' ? 'active' : ''}" onclick="OJ_STORE.go('profile')"><span class="ico">◉</span><span>Profile</span></button>
+        </nav>
+      </div>`;
 
-      <nav class="ig-bottom-nav" aria-label="Bottom navigation">
-        <button class="ig-bnav-btn ${this.state.tab === 'feed' ? 'active' : ''}" onclick="OJ_STORE.setTab('feed')">
-          <span class="ico">⌂</span><span>Feed</span>
-        </button>
-        <button class="ig-bnav-btn ${this.state.tab === 'grid' ? 'active' : ''}" onclick="OJ_STORE.focusSearch()">
-          <span class="ico">⌕</span><span>Search</span>
-        </button>
-        <a class="ig-bnav-btn" href="${OJ_APP.waLink()}" target="_blank" rel="noopener">
-          <span class="ico">✆</span><span>WhatsApp</span>
-        </a>
-        <button class="ig-bnav-btn ${this.state.tab === 'media' ? 'active' : ''}" onclick="OJ_STORE.setTab('media')">
-          <span class="ico">▣</span><span>Media</span>
-        </button>
-        <button class="ig-bnav-btn ${this.state.tab === 'about' ? 'active' : ''}" onclick="OJ_STORE.openPortalMenu()">
-          <span class="ico">☰</span><span>More</span>
-        </button>
-      </nav>
-    `;
-
-    this.renderDynamic();
+    this.renderCurrent();
     window.OJ_PWA.updateButtons();
   },
 
-  renderDynamic() {
-    const area = document.getElementById('ig-dynamic-area');
-    if (!area) return;
-    const { mediaPosts, servicePosts, allPosts } = this.buildFeedItems();
+  renderCurrent() {
+    const main = document.getElementById('oj-store-main');
+    if (!main) return;
+    const r = this.state.route;
+    if (r === 'home') this.renderHome(main);
+    else if (r === 'search') this.renderSearch(main);
+    else if (r === 'explore') this.renderExplore(main);
+    else if (r === 'businesses') this.renderBusinesses(main);
+    else if (r === 'saved') this.renderSaved(main);
+    else if (r === 'profile') this.renderProfile(main, 'oj');
+    else if (r === 'user-profile') this.renderProfile(main, this.state.handle);
+    else if (r === 'catalog') this.renderCatalog(main, this.state.handle);
+    else if (r === 'post') this.renderPostPage(main, this.state.postId);
+    else this.renderHome(main);
+  },
 
-    // Keep story rings synced
-    const tagsOrder = ['', 'khandar', 'home', 'print', 'tiffin', 'moto', 'travel'];
-    document.querySelectorAll('#ig-highlights .ig-story').forEach((btn, i) => {
-      btn.classList.toggle('active', this.state.activeTag === tagsOrder[i]);
-    });
-
-    if (this.state.tab === 'about') {
-      area.innerHTML = this.renderAboutTab();
-      return;
-    }
-
-    const pool = this.state.tab === 'media' ? mediaPosts : (this.state.tab === 'feed' ? allPosts : servicePosts.concat(mediaPosts));
-    const locations = this.collectLocations(allPosts);
-    const topTags = this.collectTopTags(pool);
-    const filtered = this.filterAndRank(pool);
-
-    const locRow = `
-      <div class="ig-tags-row" style="padding-bottom:0.45rem;">
-        <button class="ig-loc-chip ${!this.state.activeLocation ? 'active' : ''}" onclick="OJ_STORE.setLocation('')">📍 All Locations</button>
-        <button class="ig-loc-chip ${this.state.activeLocation === 'near' ? 'active' : ''}" onclick="OJ_STORE.setLocation('near')">◎ ${this.state.userCity ? OJ_APP.esc(this.state.userCity) : 'Near Me'}</button>
-        ${locations.map(l => `<button class="ig-loc-chip ${this.state.activeLocation === l ? 'active' : ''}" onclick="OJ_STORE.setLocation('${OJ_APP.esc(l)}')">${OJ_APP.esc(l)}</button>`).join('')}
-      </div>`;
-
-    const tagsRow = topTags.length ? `
-      <div class="ig-tags-row">
-        <button class="ig-tag-chip ${!this.state.activeTag ? 'active' : ''}" onclick="OJ_STORE.setTag('')">All Tags</button>
-        ${topTags.map(t => `<button class="ig-tag-chip ${this.state.activeTag === t ? 'active' : ''}" onclick="OJ_STORE.setTag('${OJ_APP.esc(t)}')">#${OJ_APP.esc(t)}</button>`).join('')}
-      </div>` : '';
-
-    const activeBar = (this.state.query || this.state.activeTag || this.state.activeLocation) ? `
-      <div class="flex justify-between items-center mb-2" style="font-size:0.82rem;color:var(--text-secondary);">
-        <span><strong>${filtered.length}</strong> result(s)${this.state.activeTag ? ` · #${OJ_APP.esc(this.state.activeTag)}` : ''}${this.state.query ? ` · “${OJ_APP.esc(this.state.query)}”` : ''}</span>
-        <button class="btn btn-ghost btn-sm" onclick="OJ_STORE.clearFilters()">Clear</button>
-      </div>` : '';
-
-    this._lastMap = {};
-    filtered.forEach(it => { this._lastMap[it.kind + ':' + it.id] = it; });
-
-    if (!filtered.length) {
-      area.innerHTML = locRow + tagsRow + activeBar + `
-        <div class="card empty-state">
-          <div class="empty-icon">${this.state.tab === 'media' ? '▣' : '🔍'}</div>
-          <h4>${this.state.tab === 'media' && !mediaPosts.length ? 'No Drive photos synced yet' : 'No matching posts found'}</h4>
-          <p>${this.state.tab === 'media' && !mediaPosts.length ? 'Upload photos into Google Drive → OJ MANAGEMENT SYSTEM/Website Assets/ and click Sync from Google Drive in Founder Dashboard.' : 'Try clearing your search, location, or #tag filter.'}</p>
-          ${(this.state.query || this.state.activeTag || this.state.activeLocation) ? `<button class="btn btn-secondary btn-sm" onclick="OJ_STORE.clearFilters()">Reset Filters</button>` : ''}
-        </div>`;
-      return;
-    }
-
-    if (this.state.tab === 'feed') {
-      const likes = this.getSavedSet('oj_liked_posts');
-      const saves = this.getSavedSet('oj_saved_posts');
-      area.innerHTML = locRow + tagsRow + activeBar + `
-        <div class="ig-feed">
-          ${filtered.map(it => {
-            const key = it.kind + ':' + it.id;
-            const liked = likes.has(key);
-            const saved = saves.has(key);
-            return `
-              <article class="ig-post">
-                <div class="ig-post-head">
-                  <div class="flex items-center gap-1" style="min-width:0;">
-                    <img src="./icons/logo.svg?v=4" alt="OJ" style="width:30px;height:30px;flex-shrink:0;">
-                    <div style="min-width:0;">
-                      <strong style="font-size:0.88rem;display:block;line-height:1.15;">${OJ_APP.esc(it.title)}</strong>
-                      <span style="font-size:0.72rem;color:var(--text-muted);">📍 ${OJ_APP.esc(it.location)}</span>
-                    </div>
-                  </div>
-                  ${it.isFeatured ? `<span class="badge">Featured</span>` : ''}
-                </div>
-                <div class="ig-post-media" onclick="OJ_STORE.openPostModal('${OJ_APP.esc(key)}')">
-                  ${it.imageUrl
-                    ? `<img src="${OJ_APP.esc(it.imageUrl)}" alt="${OJ_APP.esc(it.title)}" loading="lazy">`
-                    : `<div class="ig-post-placeholder"><span>${it.icon}</span><strong>${OJ_APP.esc(it.title)}</strong></div>`}
-                </div>
-                <div class="ig-post-actions">
-                  <div class="flex items-center gap-2">
-                    <button class="ig-act-btn ${liked ? 'is-liked' : ''}" onclick="OJ_STORE.toggleLike('${OJ_APP.esc(key)}', this)" aria-label="Like">${liked ? '♥' : '♡'}</button>
-                    <a class="ig-act-btn" href="${OJ_APP.waLink(it.whatsappMessage)}" target="_blank" rel="noopener" aria-label="WhatsApp Enquiry">💬</a>
-                    <button class="ig-act-btn" onclick="OJ_STORE.sharePost('${OJ_APP.esc(it.title)}','${OJ_APP.esc(it.slug || '')}')" aria-label="Share">↗</button>
-                  </div>
-                  <button class="ig-act-btn ${saved ? 'is-saved' : ''}" onclick="OJ_STORE.toggleBookmark('${OJ_APP.esc(key)}', this)" aria-label="Save">${saved ? '★' : '☆'}</button>
-                </div>
-                <div class="ig-post-body">
-                  <p class="ig-post-caption"><strong>oj</strong> ${OJ_APP.esc(it.description)}</p>
-                  <div class="ig-post-tags">
-                    ${it.tags.slice(0, 5).map(t => `<button onclick="OJ_STORE.setTag('${OJ_APP.esc(t)}')">#${OJ_APP.esc(t)}</button>`).join(' ')}
-                  </div>
-                  <div class="flex flex-wrap gap-1 mt-1">
-                    <a class="btn btn-emerald btn-sm" href="${OJ_APP.waLink(it.whatsappMessage)}" target="_blank" rel="noopener">Enquire on WhatsApp</a>
-                    ${it.catalogueLink ? `<a class="btn btn-secondary btn-sm" href="${OJ_APP.esc(it.catalogueLink)}" target="_blank" rel="noopener">Catalogue PDF</a>` : ''}
-                    ${it.instagramLink ? `<a class="btn btn-ghost btn-sm" href="${OJ_APP.esc(it.instagramLink)}" target="_blank" rel="noopener">Reels ↗</a>` : ''}
-                  </div>
-                </div>
-              </article>`;
-          }).join('')}
-        </div>`;
-      return;
-    }
-
-    // Grid & Media tabs
-    area.innerHTML = locRow + tagsRow + activeBar + `
-      <div class="ig-grid">
-        ${filtered.map(it => {
-          const key = it.kind + ':' + it.id;
-          return `
-            <div class="ig-tile" onclick="OJ_STORE.openPostModal('${OJ_APP.esc(key)}')">
-              ${it.imageUrl ? `<img src="${OJ_APP.esc(it.imageUrl)}" alt="${OJ_APP.esc(it.title)}" loading="lazy">` : `<div class="ig-tile-icon">${it.icon}</div>`}
-              ${it.isFeatured ? `<span class="ig-tile-badge">★</span>` : ''}
-              <div class="ig-tile-overlay">
-                <div class="ig-tile-title">${OJ_APP.esc(it.title)}</div>
-                <div class="ig-tile-tags">📍 ${OJ_APP.esc(it.location)}</div>
-              </div>
-            </div>`;
-        }).join('')}
+  renderLocationDropdown() {
+    const { posts } = this._dir || this.buildDirectory();
+    const locs = Array.from(new Set(posts.map(p => p.location).filter(l => l && l !== 'All Locations')));
+    const cur = this.state.activeLocation;
+    return `
+      <div class="loc-select-wrap">
+        <span style="font-size:0.75rem;">📍</span>
+        <select class="loc-select" aria-label="Filter by location" onchange="OJ_STORE.onLocationChange(this.value)">
+          <option value="" ${!cur ? 'selected' : ''}>All Locations</option>
+          <option value="near" ${cur === 'near' ? 'selected' : ''}>${this.state.userCity ? OJ_APP.esc(this.state.userCity) : 'Near Me'}</option>
+          ${locs.map(l => `<option value="${OJ_APP.esc(l)}" ${cur === l ? 'selected' : ''}>${OJ_APP.esc(l)}</option>`).join('')}
+        </select>
       </div>`;
   },
 
-  openPostModal(key) {
-    const it = this._lastMap && this._lastMap[key];
-    if (!it) return;
-    const html = `
-      <div>
-        ${it.imageUrl
-          ? `<img src="${OJ_APP.esc(it.imageUrl)}" alt="${OJ_APP.esc(it.title)}" style="width:100%;max-height:380px;object-fit:cover;border-radius:10px;margin-bottom:0.9rem;">`
-          : `<div class="card-img-placeholder" style="height:200px;margin-bottom:0.9rem;"><span style="font-size:2.6rem;">${it.icon}</span><strong>${OJ_APP.esc(it.title)}</strong></div>`}
-        <div class="flex items-center gap-1 mb-1" style="font-size:0.78rem;color:var(--text-muted);"><span>📍 ${OJ_APP.esc(it.location)}</span></div>
-        <p style="color:var(--text-secondary);font-size:0.92rem;margin:0.4rem 0 0.85rem;">${OJ_APP.esc(it.description)}</p>
-        ${it.tags.length ? `<div class="flex flex-wrap gap-1 mb-2">${it.tags.map(t => `<button class="ig-tag-chip" onclick="OJ_APP.closeModal();OJ_STORE.setTag('${OJ_APP.esc(t)}')">#${OJ_APP.esc(t)}</button>`).join('')}</div>` : ''}
-        <div class="flex flex-wrap gap-1 mt-2">
-          <a class="btn btn-emerald" href="${OJ_APP.waLink(it.whatsappMessage)}" target="_blank" rel="noopener">WhatsApp Enquiry</a>
-          ${it.catalogueLink ? `<a class="btn btn-primary" href="${OJ_APP.esc(it.catalogueLink)}" target="_blank" rel="noopener">Open Catalogue</a>` : ''}
-          ${it.instagramLink ? `<a class="btn btn-secondary" href="${OJ_APP.esc(it.instagramLink)}" target="_blank" rel="noopener">Instagram Reels</a>` : ''}
-          <button class="btn btn-ghost" onclick="OJ_STORE.sharePost('${OJ_APP.esc(it.title)}','${OJ_APP.esc(it.slug || '')}')">Share</button>
+  onLocationChange(val) {
+    if (val === 'near') {
+      if (!navigator.geolocation) return OJ_APP.toast('GPS unavailable — pick a location manually.', 'info');
+      OJ_APP.toast('Detecting your city/state…', 'info');
+      navigator.geolocation.getCurrentPosition(async (pos) => {
+        try {
+          const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}&zoom=8`);
+          const data = await r.json();
+          const a = data.address || {};
+          this.state.userCity = a.state || a.city || a.county || '';
+          this.state.activeLocation = this.state.userCity ? 'near' : '';
+          OJ_APP.toast(this.state.userCity ? `Prioritizing ${this.state.userCity}` : 'Showing all locations.', 'success');
+        } catch (e) { OJ_APP.toast('Could not detect city.', 'info'); }
+        this.renderCurrent();
+      }, () => OJ_APP.toast('Location permission declined.', 'info'));
+      return;
+    }
+    this.state.activeLocation = val;
+    this.renderCurrent();
+  },
+
+  filterByLocation(list) {
+    const loc = String(this.state.activeLocation || '').toLowerCase();
+    if (!loc) return list;
+    if (loc === 'near' && this.state.userCity) {
+      const c = this.state.userCity.toLowerCase();
+      return list.slice().sort((a, b) => ((b.searchBlob.includes(c) ? 1 : 0) - (a.searchBlob.includes(c) ? 1 : 0)));
+    }
+    if (loc === 'near') return list;
+    return list.filter(p => {
+      const pl = String(p.location || '').toLowerCase();
+      return pl === loc || pl === 'global';
+    });
+  },
+
+  // ------------------------------------------------------------------
+  // HOME: FOLLOWING-ONLY FEED (No profile clutter!)
+  // ------------------------------------------------------------------
+  renderHome(main) {
+    const { profiles, posts } = this._dir;
+    const follows = this.getFollows();
+    const followedProfiles = profiles.filter(p => follows.has(p.handle));
+    const storyProfiles = followedProfiles.length
+      ? followedProfiles
+      : profiles.filter(p => p.isFlagship).slice(0, 7);
+
+    const storiesHtml = `
+      <div class="ig-stories">
+        ${storyProfiles.map(p => `
+          <button class="ig-story" onclick="OJ_STORE.go('user-profile',{handle:'${OJ_APP.esc(p.handle)}'})">
+            <div class="ig-story-ring ${followedProfiles.length ? '' : 'dim'}">
+              <div class="ig-story-inner">
+                ${p.avatarUrl ? `<img src="${OJ_APP.esc(p.avatarUrl)}" alt="${OJ_APP.esc(p.name)}">` : p.icon}
+              </div>
+            </div>
+            <span class="ig-story-label">${OJ_APP.esc(p.name.replace(/^OJ\s+/i, ''))}</span>
+          </button>`).join('')}
+      </div>`;
+
+    const feedHeader = `
+      <div class="feed-topbar">
+        <span style="font-size:0.84rem;font-weight:700;">${follows.size ? `Following (${follows.size})` : 'Home'}</span>
+        <div class="flex items-center gap-1">
+          ${this.renderLocationDropdown()}
         </div>
       </div>`;
-    OJ_APP.openModal(it.title, html, [{ label: 'Close', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() }]);
+
+    if (follows.size === 0) {
+      const flagships = profiles.filter(p => p.handle !== 'oj').sort((a, b) => (b.isFlagship ? 1 : 0) - (a.isFlagship ? 1 : 0)).slice(0, 8);
+      main.innerHTML = feedHeader + storiesHtml + `
+        <div class="card mb-2">
+          <h3 class="mt-0 mb-1" style="font-size:1.05rem;">Follow OJ Businesses to Build Your Feed</h3>
+          <p class="text-muted mb-2" style="font-size:0.84rem;">Your Home feed stays clean and personal — only posts and updates from the profiles you follow appear here.</p>
+          ${flagships.map(p => this.renderProfileRow(p)).join('')}
+          <div class="flex gap-1 mt-2">
+            <button class="btn btn-primary btn-sm" onclick="OJ_STORE.go('explore')">Explore All Posts</button>
+            <button class="btn btn-secondary btn-sm" onclick="OJ_STORE.go('businesses')">Browse All Profiles</button>
+          </div>
+        </div>`;
+      return;
+    }
+
+    const feedPosts = this.filterByLocation(posts.filter(p => follows.has(p.handle)));
+    main.innerHTML = feedHeader + storiesHtml + (feedPosts.length
+      ? `<div class="ig-feed">${feedPosts.map(p => this.renderPostCard(p)).join('')}</div>`
+      : `<div class="card empty-state"><h4>No posts match this location</h4><p>Switch Location to All Locations or follow more OJ profiles.</p><button class="btn btn-secondary btn-sm" onclick="OJ_STORE.go('explore')">Explore All</button></div>`);
   },
 
-  renderAboutTab() {
-    const email = OJ_APP.getContent('contact_email', '');
-    const addr = OJ_APP.getContent('contact_address', '');
-    const wa = OJ_APP.getContent('whatsapp_number', '6005753920');
+  renderProfileRow(p) {
+    const following = this.isFollowing(p.handle);
+    return `
+      <div class="prof-row">
+        <div class="prof-row-main" onclick="OJ_STORE.go('user-profile',{handle:'${OJ_APP.esc(p.handle)}'})">
+          <div class="ig-mini-avatar">${p.avatarUrl ? `<img src="${OJ_APP.esc(p.avatarUrl)}" alt="${OJ_APP.esc(p.name)}">` : p.icon}</div>
+          <div style="min-width:0;">
+            <span class="prof-row-title">${OJ_APP.esc(p.name)}</span>
+            <span class="prof-row-sub">@${OJ_APP.esc(p.handle)}${p.location && p.location !== 'All Locations' ? ' · ' + OJ_APP.esc(p.location) : ''}</span>
+          </div>
+        </div>
+        <button class="btn-follow ${following ? 'following' : ''}" onclick="event.stopPropagation();OJ_STORE.toggleFollow('${OJ_APP.esc(p.handle)}')">${following ? 'Following' : 'Follow'}</button>
+      </div>`;
+  },
+
+  renderPostCard(p) {
+    const likes = new Set(this.getLS('oj_liked_posts', []));
+    const saves = new Set(this.getLS('oj_saved_posts', []));
+    const liked = likes.has(p.id);
+    const saved = saves.has(p.id);
+    const idx = this.state.carouselIdx[p.id] || 0;
+    const imgCount = p.images.length;
+    const activeImg = imgCount ? p.images[idx % imgCount] : '';
+
+    return `
+      <article class="ig-post">
+        <div class="ig-post-head">
+          <div class="ig-post-author" onclick="OJ_STORE.go('user-profile',{handle:'${OJ_APP.esc(p.handle)}'})">
+            <div class="ig-mini-avatar">${p.profileAvatar ? `<img src="${OJ_APP.esc(p.profileAvatar)}" alt="${OJ_APP.esc(p.profileName)}">` : p.profileIcon}</div>
+            <div style="min-width:0;">
+              <strong style="font-size:0.86rem;display:block;line-height:1.15;">@${OJ_APP.esc(p.handle)}</strong>
+              <span style="font-size:0.71rem;color:var(--text-muted);">${OJ_APP.esc(p.location)}</span>
+            </div>
+          </div>
+          <button class="btn btn-ghost btn-sm" onclick="OJ_STORE.copyLink('#post/${OJ_APP.esc(p.id)}','${OJ_APP.esc(p.title)}')">↗ Share</button>
+        </div>
+
+        <div class="ig-post-media" onclick="OJ_STORE.go('post',{postId:'${OJ_APP.esc(p.id)}'})">
+          ${activeImg ? `<img id="car-img-${OJ_APP.esc(p.id)}" src="${OJ_APP.esc(activeImg)}" alt="${OJ_APP.esc(p.title)}" loading="lazy">`
+            : `<div class="ig-post-placeholder"><span>${p.profileIcon}</span><strong>${OJ_APP.esc(p.title)}</strong></div>`}
+          ${imgCount > 1 ? `
+            <span class="ig-car-count" id="car-cnt-${OJ_APP.esc(p.id)}">${(idx % imgCount) + 1}/${imgCount}</span>
+            <button class="ig-car-btn prev" onclick="event.stopPropagation();OJ_STORE.stepCarousel('${OJ_APP.esc(p.id)}',-1)">‹</button>
+            <button class="ig-car-btn next" onclick="event.stopPropagation();OJ_STORE.stepCarousel('${OJ_APP.esc(p.id)}',1)">›</button>` : ''}
+        </div>
+
+        <div class="ig-post-actions">
+          <div class="flex items-center gap-2">
+            <button class="ig-act-btn ${liked ? 'is-liked' : ''}" onclick="OJ_STORE.toggleLike('${OJ_APP.esc(p.id)}',this)" aria-label="Like">${liked ? '♥' : '♡'}</button>
+            <button class="ig-act-btn" onclick="OJ_STORE.openBookingModal('${OJ_APP.esc(p.id)}')" aria-label="Book / Order">📋</button>
+            <button class="ig-act-btn" onclick="OJ_STORE.copyLink('#post/${OJ_APP.esc(p.id)}','${OJ_APP.esc(p.title)}')" aria-label="Share">↗</button>
+          </div>
+          <button class="ig-act-btn ${saved ? 'is-saved' : ''}" onclick="OJ_STORE.toggleSave('${OJ_APP.esc(p.id)}',this)" aria-label="Save">${saved ? '★' : '☆'}</button>
+        </div>
+
+        <div class="ig-post-body">
+          <p class="ig-post-caption"><strong>@${OJ_APP.esc(p.handle)}</strong> ${OJ_APP.esc(p.title)}${p.priceLabel ? ` · <strong>${OJ_APP.esc(p.priceLabel)}</strong>` : ''} — ${OJ_APP.esc(p.caption)}</p>
+          <div class="ig-post-tags">${p.tags.slice(0, 5).map(t => `<button onclick="OJ_STORE.searchTag('${OJ_APP.esc(t)}')">#${OJ_APP.esc(t)}</button>`).join('')}</div>
+          <div class="flex flex-wrap gap-1">
+            <button class="btn btn-primary btn-sm" onclick="OJ_STORE.openBookingModal('${OJ_APP.esc(p.id)}')">Book / Order</button>
+            <a class="btn btn-emerald btn-sm" href="${OJ_APP.waLink(`Hello OJ, I would like to enquire about ${p.title} (${this.shareUrl('#post/' + p.id)}).`)}" target="_blank" rel="noopener">WhatsApp</a>
+            ${p.catalogueLink ? `<a class="btn btn-secondary btn-sm" href="${OJ_APP.esc(p.catalogueLink)}" target="_blank" rel="noopener">Catalogue</a>` : ''}
+          </div>
+        </div>
+      </article>`;
+  },
+
+  stepCarousel(postId, delta) {
+    const p = this._postMap && this._postMap[postId];
+    if (!p || p.images.length < 2) return;
+    const len = p.images.length;
+    const next = ((this.state.carouselIdx[postId] || 0) + delta + len) % len;
+    this.state.carouselIdx[postId] = next;
+    const img = document.getElementById('car-img-' + postId);
+    const cnt = document.getElementById('car-cnt-' + postId);
+    if (img) img.src = p.images[next];
+    if (cnt) cnt.textContent = `${next + 1}/${len}`;
+  },
+
+  toggleLike(id, btn) {
+    const set = new Set(this.getLS('oj_liked_posts', []));
+    const on = !set.has(id);
+    if (on) set.add(id); else set.delete(id);
+    this.setLS('oj_liked_posts', Array.from(set));
+    btn.textContent = on ? '♥' : '♡';
+    btn.classList.toggle('is-liked', on);
+  },
+
+  toggleSave(id, btn) {
+    const set = new Set(this.getLS('oj_saved_posts', []));
+    const on = !set.has(id);
+    if (on) set.add(id); else set.delete(id);
+    this.setLS('oj_saved_posts', Array.from(set));
+    btn.textContent = on ? '★' : '☆';
+    btn.classList.toggle('is-saved', on);
+    OJ_APP.toast(on ? 'Saved! View anytime in Saved tab.' : 'Removed from Saved.', 'info');
+  },
+
+  searchTag(tag) {
+    this.state.query = '#' + tag;
+    this.go('search');
+  },
+
+  // ------------------------------------------------------------------
+  // REAL INSTAGRAM SEARCH (Grouped Autocomplete + Recent Searches)
+  // ------------------------------------------------------------------
+  renderSearch(main) {
+    main.innerHTML = `
+      <div class="search-box-wrap">
+        <span class="search-ico-l">⌕</span>
+        <input id="oj-ig-search" class="search-input-lg" type="search" value="${OJ_APP.esc(this.state.query)}"
+          placeholder="Search @profiles, services, #tags, locations…" autocomplete="off"
+          oninput="OJ_STORE.state.query=this.value;document.getElementById('oj-search-clr').classList.toggle('hidden',!this.value);OJ_STORE.renderSearchContent();"
+          onkeydown="if(event.key==='Enter'){OJ_STORE.saveRecentSearch(this.value);}">
+        <button id="oj-search-clr" class="search-clr-r ${this.state.query ? '' : 'hidden'}" onclick="OJ_STORE.state.query='';document.getElementById('oj-ig-search').value='';this.classList.add('hidden');OJ_STORE.renderSearchContent();" aria-label="Clear">×</button>
+      </div>
+      <div id="oj-search-body"></div>`;
+    this.renderSearchContent();
+  },
+
+  renderSearchContent() {
+    const box = document.getElementById('oj-search-body');
+    if (!box) return;
+    const { profiles, posts } = this._dir;
+    const qRaw = this.state.query.trim();
+    const q = qRaw.toLowerCase().replace(/^[@#]/, '');
+
+    if (!q) {
+      const recents = this.getRecentSearches();
+      box.innerHTML = `
+        ${recents.length ? `
+          <div class="search-results-panel">
+            <div class="flex justify-between items-center mb-1">
+              <span class="search-group-title" style="margin:0;">Recent</span>
+              <button style="background:none;border:none;color:#7dd3fc;font-size:0.74rem;cursor:pointer;" onclick="OJ_STORE.clearRecentSearches()">Clear all</button>
+            </div>
+            <div class="flex flex-wrap gap-1 mt-1">
+              ${recents.map(rc => `<button class="ig-tag-chip" onclick="OJ_STORE.state.query='${OJ_APP.esc(rc)}';document.getElementById('oj-ig-search').value='${OJ_APP.esc(rc)}';OJ_STORE.renderSearchContent();">${OJ_APP.esc(rc)}</button>`).join('')}
+            </div>
+          </div>` : ''}
+        <div class="feed-topbar">
+          <span style="font-size:0.82rem;font-weight:700;color:var(--text-secondary);">Explore</span>
+          ${this.renderLocationDropdown()}
+        </div>
+        ${this.renderGridHtml(this.filterByLocation(posts))}`;
+      return;
+    }
+
+    const matchProfiles = profiles.filter(p => `${p.name} @${p.handle} ${p.location}`.toLowerCase().includes(q));
+    const matchPosts = posts.filter(p => p.searchBlob.includes(q));
+    const allTags = new Set();
+    posts.forEach(p => p.tags.forEach(t => { if (t.includes(q)) allTags.add(t); }));
+    const matchLocs = Array.from(new Set(posts.map(p => p.location).filter(l => l && l.toLowerCase().includes(q))));
+
+    box.innerHTML = `
+      <div class="search-results-panel">
+        ${matchProfiles.length ? `<div class="search-group-title">Profiles (${matchProfiles.length})</div>${matchProfiles.slice(0, 5).map(p => this.renderProfileRow(p)).join('')}` : ''}
+        ${allTags.size ? `<div class="search-group-title">Tags</div><div class="flex flex-wrap gap-1 mb-1">${Array.from(allTags).slice(0, 10).map(t => `<button class="ig-tag-chip" onclick="OJ_STORE.saveRecentSearch('#${OJ_APP.esc(t)}');OJ_STORE.searchTag('${OJ_APP.esc(t)}')">#${OJ_APP.esc(t)}</button>`).join('')}</div>` : ''}
+        ${matchLocs.length ? `<div class="search-group-title">Locations</div><div class="flex flex-wrap gap-1 mb-1">${matchLocs.map(l => `<button class="ig-tag-chip" onclick="OJ_STORE.state.activeLocation='${OJ_APP.esc(l)}';OJ_STORE.go('explore')">📍 ${OJ_APP.esc(l)}</button>`).join('')}</div>` : ''}
+        <div class="search-group-title">Posts & Services (${matchPosts.length})</div>
+        ${matchPosts.length ? this.renderGridHtml(matchPosts) : `<p class="text-muted mb-0" style="font-size:0.84rem;">No posts matched “${OJ_APP.esc(qRaw)}”.</p>`}
+      </div>`;
+  },
+
+  // ------------------------------------------------------------------
+  // EXPLORE GRID
+  // ------------------------------------------------------------------
+  renderExplore(main) {
+    const { posts } = this._dir;
+    main.innerHTML = `
+      <div class="feed-topbar">
+        <strong style="font-size:0.95rem;">Explore All</strong>
+        ${this.renderLocationDropdown()}
+      </div>
+      ${this.renderGridHtml(this.filterByLocation(posts))}`;
+  },
+
+  renderGridHtml(list) {
+    if (!list.length) return `<div class="card empty-state"><h4>Nothing here yet</h4><p>Try switching location or clearing filters.</p></div>`;
+    return `<div class="ig-grid">${list.map(p => `
+      <div class="ig-tile" onclick="OJ_STORE.go('post',{postId:'${OJ_APP.esc(p.id)}'})">
+        ${p.images[0] ? `<img src="${OJ_APP.esc(p.images[0])}" alt="${OJ_APP.esc(p.title)}" loading="lazy">` : `<div class="ig-tile-icon">${p.profileIcon}</div>`}
+        ${p.images.length > 1 ? `<span class="ig-tile-badge">❐ ${p.images.length}</span>` : ''}
+        <div class="ig-tile-overlay">
+          <div class="ig-tile-title">${OJ_APP.esc(p.title)}</div>
+          <div class="ig-tile-sub">@${OJ_APP.esc(p.handle)}</div>
+        </div>
+      </div>`).join('')}</div>`;
+  },
+
+  // ------------------------------------------------------------------
+  // BUSINESSES DIRECTORY (Clean Profiles List instead of bulky Departments)
+  // ------------------------------------------------------------------
+  renderBusinesses(main) {
+    const { profiles } = this._dir;
+    const customerList = profiles.filter(p => p.handle !== 'oj');
+    const depts = (OJ_APP.state.publicData && OJ_APP.state.publicData.departments) || [];
+
+    main.innerHTML = `
+      <div class="feed-topbar">
+        <strong style="font-size:0.98rem;">OJ Businesses</strong>
+        <span class="badge">${customerList.length} profiles</span>
+      </div>
+      <div class="ig-tabs">
+        <button class="ig-tab ${this.state.bizTab === 'customer' ? 'active' : ''}" onclick="OJ_STORE.state.bizTab='customer';OJ_STORE.renderCurrent()">Profiles</button>
+        <button class="ig-tab ${this.state.bizTab === 'all' ? 'active' : ''}" onclick="OJ_STORE.state.bizTab='all';OJ_STORE.renderCurrent()">Divisions</button>
+      </div>
+      ${this.state.bizTab === 'customer'
+        ? `<div class="card">${customerList.map(p => this.renderProfileRow(p)).join('')}</div>`
+        : `<div class="card">${depts.map(d => `<div class="prof-row"><div><strong style="font-size:0.88rem;">${OJ_APP.esc(d.name)}</strong><br><span class="text-muted" style="font-size:0.75rem;">${OJ_APP.esc(d.group)}</span></div><span class="badge">${OJ_APP.esc(d.group.split(' ')[0])}</span></div>`).join('')}</div>`}`;
+  },
+
+  // ------------------------------------------------------------------
+  // SAVED POSTS & MY BOOKINGS
+  // ------------------------------------------------------------------
+  renderSaved(main) {
+    const { posts } = this._dir;
+    const savedIds = new Set(this.getLS('oj_saved_posts', []));
+    const savedPosts = posts.filter(p => savedIds.has(p.id));
+    const myBookings = this.getLS('oj_my_bookings', []);
+
+    main.innerHTML = `
+      <div class="feed-topbar"><strong style="font-size:0.98rem;">Saved & My Bookings</strong></div>
+      <div class="ig-tabs">
+        <button class="ig-tab ${this.state.savedTab === 'posts' ? 'active' : ''}" onclick="OJ_STORE.state.savedTab='posts';OJ_STORE.renderCurrent()">Saved (${savedPosts.length})</button>
+        <button class="ig-tab ${this.state.savedTab === 'bookings' ? 'active' : ''}" onclick="OJ_STORE.state.savedTab='bookings';OJ_STORE.renderCurrent()">Bookings (${myBookings.length})</button>
+      </div>
+      ${this.state.savedTab === 'posts'
+        ? (savedPosts.length ? this.renderGridHtml(savedPosts) : `<div class="card empty-state"><div class="empty-icon">☆</div><h4>No saved posts yet</h4><p>Tap the star icon on any post to bookmark it here.</p></div>`)
+        : (myBookings.length ? `<div class="flex" style="flex-direction:column;gap:0.75rem;">${myBookings.slice().reverse().map(b => `
+            <div class="card">
+              <div class="flex justify-between items-center mb-1">
+                <code>${OJ_APP.esc(b['Booking ID'])}</code>
+                <span class="badge badge-emerald">${OJ_APP.esc(b['Status'] || 'Submitted')}</span>
+              </div>
+              <strong>${OJ_APP.esc(b['Item Title'])}</strong> <span class="text-muted">(Qty: ${OJ_APP.esc(b['Quantity'])})</span>
+              <div class="text-muted" style="font-size:0.78rem;margin-top:0.25rem;">${OJ_APP.esc(b['Profile Name'])} · ${OJ_APP.esc(b['Booking Date'])} ${b['Preferred Date'] ? '· Pref: ' + OJ_APP.esc(b['Preferred Date']) : ''}</div>
+            </div>`).join('')}</div>`
+          : `<div class="card empty-state"><div class="empty-icon">📋</div><h4>No bookings yet</h4><p>Tap <strong>Book / Order</strong> on any post or profile to place a request.</p></div>`)}`;
+  },
+
+  // ------------------------------------------------------------------
+  // DEDICATED PROFILE PAGE (#profile OR #/@handle)
+  // ------------------------------------------------------------------
+  renderProfile(main, handle) {
+    const { profilesMap, posts } = this._dir;
+    const h = String(handle || 'oj').toLowerCase().replace(/^@/, '');
+    const p = profilesMap[h] || profilesMap['oj'];
+    const isMain = p.handle === 'oj';
+    const profPosts = isMain ? posts.filter(x => x.source !== 'profile-card') : posts.filter(x => x.handle === p.handle);
+    const following = this.isFollowing(p.handle);
+
+    main.innerHTML = `
+      <section class="ig-profile">
+        <div class="ig-avatar-ring">
+          <div class="ig-avatar-inner">
+            ${p.avatarUrl ? `<img class="${p.isSvgAvatar ? '' : 'cover'}" src="${OJ_APP.esc(p.avatarUrl)}" alt="${OJ_APP.esc(p.name)}">` : p.icon}
+          </div>
+        </div>
+        <div style="flex:1;min-width:0;">
+          <div class="ig-handle-row">
+            <h1 class="ig-handle">${OJ_APP.esc(p.name)}</h1>
+            ${p.isVerified ? `<span class="ig-verified">✓</span>` : ''}
+          </div>
+          <div class="text-muted" style="font-size:0.8rem;">@${OJ_APP.esc(p.handle)}${p.location ? ' · 📍 ' + OJ_APP.esc(p.location) : ''}</div>
+          <div class="ig-stats">
+            <span><strong>${profPosts.length}</strong> posts</span>
+            <span><strong>WA</strong> ${OJ_APP.esc(p.whatsappNumber)}</span>
+          </div>
+          <p class="ig-bio">${OJ_APP.esc(p.bio)}</p>
+          <div class="ig-profile-actions">
+            ${!isMain ? `<button class="btn-follow ${following ? 'following' : ''}" onclick="OJ_STORE.toggleFollow('${OJ_APP.esc(p.handle)}')">${following ? 'Following' : 'Follow'}</button>` : ''}
+            <button class="btn btn-primary btn-sm" onclick="OJ_STORE.go('catalog',{handle:'${OJ_APP.esc(p.handle)}'})">Catalogue Gallery</button>
+            <a class="btn btn-emerald btn-sm" href="${OJ_APP.waLink(`Hello OJ, I would like to connect with ${p.name} (@${p.handle}).`)}" target="_blank" rel="noopener">WhatsApp</a>
+            <button class="btn btn-ghost btn-sm" onclick="OJ_STORE.copyLink('#/@${OJ_APP.esc(p.handle)}','${OJ_APP.esc(p.name)}')">↗ Share</button>
+            ${isMain ? `<button class="btn btn-secondary btn-sm" onclick="OJ_STORE.openPortalMenu()">Login</button>` : ''}
+          </div>
+        </div>
+      </section>
+
+      <div class="ig-tabs">
+        <button class="ig-tab ${this.state.profileTab === 'posts' ? 'active' : ''}" onclick="OJ_STORE.state.profileTab='posts';OJ_STORE.renderCurrent()">▦ Posts</button>
+        <button class="ig-tab ${this.state.profileTab === 'about' ? 'active' : ''}" onclick="OJ_STORE.state.profileTab='about';OJ_STORE.renderCurrent()">ⓘ About</button>
+      </div>
+
+      ${this.state.profileTab === 'about' ? this.renderAboutSection(p, isMain) : this.renderGridHtml(profPosts)}`;
+  },
+
+  renderAboutSection(p, isMain) {
     return `
       <div class="card mb-2">
-        <h3 class="mt-0 mb-1">About OJ — ${OJ_APP.esc(OJ_APP.getContent('company_full_name', 'Orb Nexus JobNst'))}</h3>
-        <p class="text-muted">${OJ_APP.esc(OJ_APP.getContent('about_overview', 'OJ aims to establish a connected network of business units, employment opportunities, business services, products and regional operations.'))}</p>
-        <div class="hero-vision" style="margin:0.85rem 0 0;">“${OJ_APP.esc(OJ_APP.getContent('company_vision', window.OJ_DATA.company.vision))}”</div>
-      </div>
-      <div class="card mb-2">
-        <h3 class="mt-0 mb-1">Direct Contact</h3>
-        <p class="text-muted mb-1">WhatsApp: <strong style="color:var(--text-primary);">${OJ_APP.esc(wa)}</strong></p>
-        ${email ? `<p class="text-muted mb-1">Email: <strong>${OJ_APP.esc(email)}</strong></p>` : ''}
-        ${addr ? `<p class="text-muted mb-1">Address: ${OJ_APP.esc(addr)}</p>` : ''}
-        <form class="mt-2" onsubmit="event.preventDefault(); const msg='Hello OJ, Name: '+this.qname.value+' | Topic: '+this.qtopic.value+' | Message: '+this.qmsg.value; window.open(OJ_APP.waLink(msg),'_blank');">
-          <div class="form-grid">
-            <div class="form-group"><input class="form-control" name="qname" placeholder="Your Name" required></div>
-            <div class="form-group"><input class="form-control" name="qtopic" placeholder="Service / City / Tag" required></div>
-            <div class="form-group full"><textarea class="form-control" name="qmsg" placeholder="Write your message…" required></textarea></div>
-          </div>
-          <button class="btn btn-emerald btn-sm" type="submit">Send via WhatsApp</button>
-        </form>
-      </div>
-      <details class="ig-collapse">
-        <summary>Expansion Roadmap (Phase 1 – Phase 5)</summary>
-        <div class="phase-grid mt-2">
-          ${window.OJ_DATA.phases.map(ph => `<div class="phase-card"><span class="badge">${OJ_APP.esc(ph.code)}</span><h4>${OJ_APP.esc(ph.title)}</h4><ul>${ph.items.map(it => `<li>${OJ_APP.esc(it)}</li>`).join('')}</ul></div>`).join('')}
+        <h3 class="mt-0 mb-1">${OJ_APP.esc(p.name)}</h3>
+        <p class="text-muted">${OJ_APP.esc(p.bio)}</p>
+        ${isMain ? `<div class="notice mt-2 mb-0">“${OJ_APP.esc(OJ_APP.getContent('company_vision', window.OJ_DATA.company.vision))}”</div>` : ''}
+        <div class="flex flex-wrap gap-1 mt-2">
+          ${p.catalogueLink ? `<a class="btn btn-primary btn-sm" href="${OJ_APP.esc(p.catalogueLink)}" target="_blank" rel="noopener">Open PDF Catalogue</a>` : ''}
+          ${p.instagramLink ? `<a class="btn btn-secondary btn-sm" href="${OJ_APP.esc(p.instagramLink)}" target="_blank" rel="noopener">Instagram Reels ↗</a>` : ''}
+          <a class="btn btn-emerald btn-sm" href="${OJ_APP.waLink(`Hello OJ, enquiry for ${p.name}.`)}" target="_blank" rel="noopener">WhatsApp</a>
         </div>
-      </details>
-      <details class="ig-collapse">
-        <summary>Internal Departments (16)</summary>
-        <div class="mt-2" style="display:flex;flex-wrap:wrap;gap:0.4rem;">
-          ${((OJ_APP.state.publicData && OJ_APP.state.publicData.departments) || []).map(d => `<span class="badge">${OJ_APP.esc(d.name)}</span>`).join('')}
+      </div>
+      ${isMain ? `
+        <details class="ig-collapse">
+          <summary>Expansion Roadmap (Phase 1 – Phase 5)</summary>
+          <div class="phase-grid mt-2">${window.OJ_DATA.phases.map(ph => `<div class="phase-card"><span class="badge">${OJ_APP.esc(ph.code)}</span><h4>${OJ_APP.esc(ph.title)}</h4><ul>${ph.items.map(it => `<li>${OJ_APP.esc(it)}</li>`).join('')}</ul></div>`).join('')}</div>
+        </details>
+        <details class="ig-collapse">
+          <summary>Internal Departments (${((OJ_APP.state.publicData && OJ_APP.state.publicData.departments) || []).length})</summary>
+          <div class="flex flex-wrap gap-1 mt-2">${((OJ_APP.state.publicData && OJ_APP.state.publicData.departments) || []).map(d => `<span class="badge">${OJ_APP.esc(d.name)}</span>`).join('')}</div>
+        </details>` : ''}`;
+  },
+
+  // ------------------------------------------------------------------
+  // SHAREABLE CATALOGUE & PRODUCT GALLERY VIEW (#catalog/@handle)
+  // ------------------------------------------------------------------
+  renderCatalog(main, handle) {
+    const { profilesMap, posts } = this._dir;
+    const p = profilesMap[handle] || profilesMap['oj'];
+    const items = p.handle === 'oj' ? posts : posts.filter(x => x.handle === p.handle);
+
+    main.innerHTML = `
+      <div class="flex justify-between items-center flex-wrap gap-2 mb-2">
+        <div>
+          <button class="btn btn-ghost btn-sm mb-1" onclick="OJ_STORE.go('user-profile',{handle:'${OJ_APP.esc(p.handle)}'})">← @${OJ_APP.esc(p.handle)}</button>
+          <h2 class="mt-0 mb-0">${OJ_APP.esc(p.name)} — Catalogue & Gallery</h2>
         </div>
-      </details>`;
+        <div class="flex gap-1 flex-wrap">
+          ${p.catalogueLink ? `<a class="btn btn-primary btn-sm" href="${OJ_APP.esc(p.catalogueLink)}" target="_blank" rel="noopener">📄 PDF Catalogue</a>` : ''}
+          <button class="btn btn-secondary btn-sm" onclick="OJ_STORE.copyLink('#catalog/@${OJ_APP.esc(p.handle)}','${OJ_APP.esc(p.name)} Catalogue')">↗ Copy Catalogue Link</button>
+        </div>
+      </div>
+      <div class="grid grid-3">
+        ${items.map(it => `
+          <div class="card" style="padding:0.75rem;">
+            <div class="ig-tile" style="border-radius:8px;margin-bottom:0.6rem;" onclick="OJ_STORE.go('post',{postId:'${OJ_APP.esc(it.id)}'})">
+              ${it.images[0] ? `<img src="${OJ_APP.esc(it.images[0])}" alt="${OJ_APP.esc(it.title)}">` : `<div class="ig-tile-icon">${it.profileIcon}</div>`}
+              ${it.images.length > 1 ? `<span class="ig-tile-badge">❐ ${it.images.length}</span>` : ''}
+            </div>
+            <strong style="font-size:0.88rem;display:block;">${OJ_APP.esc(it.title)}</strong>
+            ${it.priceLabel ? `<div class="text-muted" style="font-size:0.78rem;">${OJ_APP.esc(it.priceLabel)}</div>` : ''}
+            <div class="flex gap-1 mt-1">
+              <button class="btn btn-primary btn-sm w-full" onclick="OJ_STORE.openBookingModal('${OJ_APP.esc(it.id)}')">Book / Order</button>
+              <button class="btn btn-ghost btn-sm" onclick="OJ_STORE.copyLink('#post/${OJ_APP.esc(it.id)}','${OJ_APP.esc(it.title)}')">↗</button>
+            </div>
+          </div>`).join('')}
+      </div>`;
+  },
+
+  // ------------------------------------------------------------------
+  // DEDICATED SHAREABLE POST & CAROUSEL PAGE (#post/<id>)
+  // ------------------------------------------------------------------
+  renderPostPage(main, postId) {
+    const p = this._postMap && this._postMap[postId];
+    if (!p) {
+      main.innerHTML = `<div class="card empty-state"><h4>Post not found</h4><p>It may have been removed or unpublished.</p><button class="btn btn-primary btn-sm" onclick="OJ_STORE.go('explore')">Explore All</button></div>`;
+      return;
+    }
+    main.innerHTML = `
+      <div class="mb-2"><button class="btn btn-ghost btn-sm" onclick="history.back()">← Back</button></div>
+      ${this.renderPostCard(p)}`;
+  },
+
+  // ------------------------------------------------------------------
+  // BOOK / ORDER NOW MODAL -> GOOGLE SHEETS `Bookings`
+  // ------------------------------------------------------------------
+  openBookingModal(postId) {
+    const p = this._postMap && this._postMap[postId];
+    if (!p) return;
+    const shareLink = this.shareUrl('#post/' + p.id);
+    OJ_APP.openModal(`Book / Order — ${p.title}`, `
+      <form id="oj-booking-form">
+        <div class="notice mb-2">Request sent directly to <strong>${OJ_APP.esc(p.profileName)} (@${OJ_APP.esc(p.handle)})</strong>. No account or advance payment required.</div>
+        <input type="text" name="_hp" style="display:none;" tabindex="-1" autocomplete="off">
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Your Name *</label><input class="form-control" name="customerName" required></div>
+          <div class="form-group"><label class="form-label">Mobile / WhatsApp *</label><input class="form-control" name="customerPhone" required placeholder="10-digit number"></div>
+          <div class="form-group"><label class="form-label">Quantity</label><input class="form-control" type="number" name="quantity" min="1" value="1"></div>
+          <div class="form-group"><label class="form-label">Preferred Date (optional)</label><input class="form-control" type="date" name="preferredDate"></div>
+          <div class="form-group full"><label class="form-label">Your Location / Address</label><input class="form-control" name="location" value="${OJ_APP.esc(this.state.userCity || (p.location !== 'All Locations' && p.location !== 'Global' ? p.location : ''))}" placeholder="City / District / Area"></div>
+          <div class="form-group full"><label class="form-label">Notes / Requirements</label><textarea class="form-control" name="notes" placeholder="Sizes, timings, custom printing details, etc."></textarea></div>
+        </div>
+      </form>`, [
+      { label: 'Cancel', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() },
+      { label: 'Confirm Booking', className: 'btn-primary', onClick: async () => {
+        const f = document.getElementById('oj-booking-form');
+        if (!f.reportValidity()) return;
+        OJ_APP.setLoading(true);
+        try {
+          const res = await OJ_API.call('bookings.create', {
+            _hp: f._hp.value,
+            handle: p.handle, profileName: p.profileName, itemTitle: p.title,
+            postId: p.id, shareLink, whatsappNumber: p.whatsappNumber,
+            customerName: f.customerName.value, customerPhone: f.customerPhone.value,
+            quantity: Number(f.quantity.value) || 1, preferredDate: f.preferredDate.value,
+            location: f.location.value, notes: f.notes.value
+          });
+          if (!res.ok) return OJ_APP.toast(res.error || 'Booking failed.', 'error');
+          const mine = this.getLS('oj_my_bookings', []);
+          mine.push(res.booking);
+          this.setLS('oj_my_bookings', mine);
+          OJ_APP.openModal('Booking Received!', `
+            <div class="notice notice-emerald"><strong>Booking ID:</strong> <code>${OJ_APP.esc(res.booking['Booking ID'])}</code></div>
+            <p class="text-muted">Saved to OJ Office Management System! Tap below to send your instant confirmation ping on WhatsApp.</p>
+            <a class="btn btn-emerald w-full" href="${OJ_APP.esc(res.whatsappLink)}" target="_blank" rel="noopener">Confirm on WhatsApp →</a>`, [
+            { label: 'View My Bookings', className: 'btn-secondary', onClick: () => { OJ_APP.closeModal(); this.state.savedTab = 'bookings'; this.go('saved'); } },
+            { label: 'Done', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() }
+          ], 'modal-sm');
+        } catch (err) {
+          OJ_APP.toast(err.message, 'error');
+        } finally {
+          OJ_APP.setLoading(false);
+        }
+      }}
+    ]);
   },
 
   openPortalMenu() {
     OJ_APP.openModal('OJ Menu', `
       <div class="ig-menu-list">
-        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_PWA.triggerInstall()"><span>Download OJ App (Android)</span><span>→</span></button>
-        <a class="ig-menu-item" href="${OJ_APP.waLink()}" target="_blank" rel="noopener"><span>WhatsApp (${OJ_APP.esc(OJ_APP.getContent('whatsapp_number', '6005753920'))})</span><span>↗</span></a>
-        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_STORE.setTab('about')"><span>About OJ & Contact</span><span>→</span></button>
+        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_PWA.triggerInstall()"><span>Download OJ App (Android)</span><span>↓</span></button>
+        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_STORE.go('profile')"><span>Official @oj Profile</span><span>→</span></button>
+        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_STORE.go('businesses')"><span>All OJ Businesses</span><span>→</span></button>
         <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_APP.navigate('staff-login')"><span>Staff Login</span><span>→</span></button>
         <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_APP.navigate('founder-login')"><span>Founder Login</span><span>→</span></button>
       </div>`, [{ label: 'Close', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() }], 'modal-sm');

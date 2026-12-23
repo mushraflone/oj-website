@@ -130,6 +130,8 @@ window.OJ_API = {
         { 'Content Key': 'wear_categories', 'Section': 'departments', 'Label': 'Wear Department Categories', 'Value': 'Shoes,Socks,Clothing,Other apparel and related products' }
       ],
       websiteImages: [],
+      posts: [],
+      bookings: [],
       assets: [],
       assetCategories: window.OJ_DATA.defaultAssetCategories.map(c => ({ ...c })),
       expenses: [],
@@ -272,7 +274,9 @@ window.OJ_API = {
         invoiceCount: invoices.length,
         invoiceTotal: invoices.reduce((s, i) => s + (Number(i['Grand Total']) || 0), 0),
         meetingCount: db.meetings.length,
-        pendingTasks: db.coordination.filter(c => !['resolved', 'closed', 'completed'].includes(String(c['Status'] || '').toLowerCase())).length
+        pendingTasks: db.coordination.filter(c => !['resolved', 'closed', 'completed'].includes(String(c['Status'] || '').toLowerCase())).length,
+        bookingCount: (db.bookings || []).length,
+        pendingBookings: (db.bookings || []).filter(b => ['new', 'pending', 'confirmed'].includes(String(b['Status'] || '').toLowerCase())).length
       },
       monthlyActivity: Object.keys(mMap).sort().map(k => mMap[k]),
       expenseByDepartment: expDept,
@@ -292,6 +296,13 @@ window.OJ_API = {
         hasFounder: db.accounts.some(a => a['Role Code'] === 'FOUNDER'),
         content,
         images: db.websiteImages.filter(i => i['Is Active'] !== 'FALSE'),
+        posts: (db.posts || []).filter(x => x['Status'] !== 'Draft').map(x => ({
+          id: x['Post ID'], handle: x['Handle'], profileName: x['Profile Name'], title: x['Title'], caption: x['Caption'],
+          images: (() => { try { return JSON.parse(x['Images JSON'] || '[]'); } catch (e) { return []; } })(),
+          tags: x['Tags'] || '', location: x['Location'] || '', catalogueLink: x['Catalogue Link'] || '',
+          instagramLink: x['Instagram Link'] || '', priceLabel: x['Price Label'] || '', whatsappNumber: x['WhatsApp Number'] || '',
+          isFeatured: x['Is Featured'] === 'TRUE', createdAt: x['Created At'] || ''
+        })).reverse(),
         departments: db.departments.filter(d => d['Status'] !== 'Inactive').map(d => ({
           id: d['Department ID'], name: d['Department Name'], group: d['Group'],
           description: d['Description'], hodResponsibilities: d['HOD Responsibilities'], imageUrl: d['Image URL']
@@ -306,6 +317,7 @@ window.OJ_API = {
           name: s['Service Name'], slug: s['Slug'], description: s['Description'], imageUrl: s['Image URL'],
           gallery: (() => { try { return JSON.parse(s['Gallery JSON'] || '[]'); } catch (e) { return []; } })(),
           catalogueLink: s['Catalogue Link'], instagramLink: s['Instagram Link'], whatsappMessage: s['WhatsApp Message'],
+          tags: s['Tags'] || '', location: s['Location'] || '', handle: s['Handle'] || s['Service Name'].toLowerCase().replace(/[^a-z0-9]+/g, ''),
           isFeatured: s['Is Featured'] === 'TRUE', sortOrder: Number(s['Sort Order']) || 99
         })).sort((a, b) => a.sortOrder - b.sortOrder),
         whatsappNumber: content.whatsapp_number || '6005753920'
@@ -364,6 +376,28 @@ window.OJ_API = {
       return { ok: true, token: rawTok, user: { ...sess, fullName: emp ? emp['Employee Name'] : username, roleName: role ? role['Role Name'] : acc['Role Code'], department: emp ? emp['Department'] : '', permissions: this.getLocalPerms(db, sess) } };
     }
 
+    if (action === 'bookings.create') {
+      if (p._hp) return { ok: false, error: 'Invalid submission.' };
+      if (!p.customerName || !p.customerPhone || !p.itemTitle) return { ok: false, error: 'Name, phone, and item are required.' };
+      db.bookings = db.bookings || [];
+      const bookingId = 'OJ-BK-' + new Date().getFullYear() + '-' + String(db.bookings.length + 1).padStart(4, '0');
+      const handle = String(p.handle || 'oj').toLowerCase().replace(/^@/, '');
+      const rec = {
+        'Booking ID': bookingId, 'Booking Date': now.slice(0, 10), 'Handle': handle, 'Profile Name': p.profileName || '@' + handle,
+        'Item Title': p.itemTitle, 'Post ID': p.postId || '', 'Share Link': p.shareLink || '',
+        'Customer Name': p.customerName, 'Customer Phone': p.customerPhone, 'Quantity': Math.max(1, parseInt(p.quantity, 10) || 1),
+        'Preferred Date': p.preferredDate || '', 'Location': p.location || '', 'Notes': p.notes || '',
+        'Status': 'New', 'Invoice ID': '', 'Assigned To': '', 'Created At': now, 'Updated At': now
+      };
+      db.bookings.push(rec);
+      this.addAudit(db, null, 'PUBLIC_BOOKING', 'bookings', bookingId, p.itemTitle + ' by ' + p.customerName);
+      this.saveLocalDB(db);
+      const wa = String(p.whatsappNumber || '6005753920').replace(/\D+/g, '');
+      const phone = wa.length === 10 ? '91' + wa : wa;
+      const msg = `OJ Booking Request\nBooking ID: ${bookingId}\nBusiness: ${rec['Profile Name']}\nItem: ${rec['Item Title']} (Qty: ${rec['Quantity']})\n${rec['Preferred Date'] ? 'Date: ' + rec['Preferred Date'] + '\n' : ''}${rec['Location'] ? 'Location: ' + rec['Location'] + '\n' : ''}Customer: ${rec['Customer Name']} (${rec['Customer Phone']})\n${rec['Notes'] ? 'Note: ' + rec['Notes'] + '\n' : ''}${rec['Share Link'] ? 'Link: ' + rec['Share Link'] : ''}`;
+      return { ok: true, booking: rec, whatsappLink: `https://wa.me/${phone}?text=${encodeURIComponent(msg)}` };
+    }
+
     // Verify session
     const sess = db.sessions.find(s => s.token === token && new Date(s.expiresAt).getTime() > Date.now());
     if (!sess) return { ok: false, error: 'Session expired. Please sign in again.', code: 'UNAUTHORIZED' };
@@ -408,6 +442,8 @@ window.OJ_API = {
         meetingMinutes: cv('meetings') ? db.meetingMinutes : [],
         coordination: cv('coordination') ? db.coordination : [],
         websiteImages: cv('website') ? db.websiteImages : [],
+        posts: cv('website') ? (db.posts || []).slice().reverse() : [],
+        bookings: cv('bookings') ? (db.bookings || []).slice().reverse() : [],
         auditLogs: (isF || cv('audit_logs')) ? db.auditLogs.slice().reverse() : [],
         drive: { rootFolderName: 'OJ MANAGEMENT SYSTEM', rootFolderUrl: '', folders: db.driveFolders },
         overview: this.buildOverview(db, {})
@@ -754,6 +790,44 @@ window.OJ_API = {
       return { ok: false, error: 'Drive folder auto-sync requires live Google Apps Script mode (connected automatically on your Netlify / GAS URL).' };
     }
 
+    if (action === 'posts.save') {
+      if (!this.localCan(db, sess, 'website', p.postId ? 'edit' : 'add')) return { ok: false, error: 'Permission denied.' };
+      db.posts = db.posts || [];
+      const postId = p.postId || ('POST-' + new Date().getFullYear() + '-' + Math.random().toString(36).slice(2, 7).toUpperCase());
+      const handle = String(p.handle || 'oj').toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_]/g, '') || 'oj';
+      const imgs = Array.isArray(p.imageUrls) ? p.imageUrls.filter(Boolean) : [];
+      if (Array.isArray(p.files)) p.files.forEach(f => { if (f && f.base64) imgs.push(f.base64); });
+      const idx = db.posts.findIndex(x => x['Post ID'] === postId);
+      const rec = {
+        'Post ID': postId, 'Handle': handle, 'Profile Name': p.profileName || '@' + handle,
+        'Title': p.title, 'Caption': p.caption || '', 'Images JSON': JSON.stringify(imgs),
+        'Tags': p.tags || '', 'Location': p.location || '', 'Catalogue Link': p.catalogueLink || '',
+        'Instagram Link': p.instagramLink || '', 'Price Label': p.priceLabel || '',
+        'WhatsApp Number': p.whatsappNumber || '', 'Status': p.status || 'Published',
+        'Is Featured': p.isFeatured ? 'TRUE' : 'FALSE', 'Updated At': now
+      };
+      if (idx >= 0) db.posts[idx] = { ...db.posts[idx], ...rec };
+      else db.posts.push({ ...rec, 'Created By': sess.username, 'Created At': now });
+      this.addAudit(db, sess, 'PUBLISH_POST', 'website', postId, '@' + handle + ': ' + p.title);
+      this.saveLocalDB(db);
+      return { ok: true, post: rec, sharePath: '#post/' + postId };
+    }
+
+    if (action === 'bookings.update') {
+      if (!this.localCan(db, sess, 'bookings', 'edit')) return { ok: false, error: 'Permission denied.' };
+      db.bookings = db.bookings || [];
+      const b = db.bookings.find(x => x['Booking ID'] === p.bookingId);
+      if (!b) return { ok: false, error: 'Booking not found.' };
+      if (p.status) b['Status'] = p.status;
+      if (p.assignedTo !== undefined) b['Assigned To'] = p.assignedTo;
+      if (p.invoiceId !== undefined) b['Invoice ID'] = p.invoiceId;
+      if (p.notes !== undefined) b['Notes'] = p.notes;
+      b['Updated At'] = now;
+      this.addAudit(db, sess, 'UPDATE_BOOKING', 'bookings', p.bookingId, 'Status -> ' + (p.status || b['Status']));
+      this.saveLocalDB(db);
+      return { ok: true };
+    }
+
     if (action === 'modules.save') {
       if (sess.roleCode !== 'FOUNDER') return { ok: false, error: 'Only Founder can add dashboard modules.' };
       const key = String(p.key || p.label || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_|_$/g, '');
@@ -790,7 +864,7 @@ window.OJ_API = {
 
     if (action === 'record.delete') {
       if (!this.localCan(db, sess, p.moduleKey, 'delete')) return { ok: false, error: 'Delete permission denied.' };
-      const map = { 'Departments': 'departments', 'Subdepartments': 'subdepartments', 'Services': 'services', 'Assets': 'assets', 'Expenses': 'expenses', 'Invoices': 'invoices', 'Finance Entries': 'financeEntries', 'Meetings': 'meetings', 'Coordination Log': 'coordination' };
+      const map = { 'Departments': 'departments', 'Subdepartments': 'subdepartments', 'Services': 'services', 'Posts': 'posts', 'Bookings': 'bookings', 'Assets': 'assets', 'Expenses': 'expenses', 'Invoices': 'invoices', 'Finance Entries': 'financeEntries', 'Meetings': 'meetings', 'Coordination Log': 'coordination' };
       const arrKey = map[p.sheetName];
       if (!arrKey) return { ok: false, error: 'Invalid sheet.' };
       db[arrKey] = db[arrKey].filter(r => String(r[p.keyColumn]) !== String(p.keyValue));

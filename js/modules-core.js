@@ -31,6 +31,7 @@ window.OJ_CORE = {
         <div class="stat-card"><div class="stat-label">Invoices Issued</div><div class="stat-value text-gold">${m.invoiceCount || 0}</div><div class="stat-sub">${OJ_APP.money(m.invoiceTotal || 0)} total billed</div></div>
         <div class="stat-card"><div class="stat-label">Meetings Registered</div><div class="stat-value">${m.meetingCount || 0}</div><div class="stat-sub">Official register</div></div>
         <div class="stat-card"><div class="stat-label">Pending Coord. Tasks</div><div class="stat-value">${m.pendingTasks || 0}</div><div class="stat-sub">Interdepartmental open items</div></div>
+        <div class="stat-card"><div class="stat-label">Pending Bookings</div><div class="stat-value text-emerald">${m.pendingBookings || 0}</div><div class="stat-sub">${m.bookingCount || 0} total orders</div></div>
         <div class="stat-card"><div class="stat-label">Recent Activity</div><div class="stat-value">${(ov.recentActivities || []).length}</div><div class="stat-sub">Latest audit entries</div></div>
       </div>
 
@@ -68,13 +69,13 @@ window.OJ_CORE = {
       document.getElementById('ov-chart-monthly'),
       monthly.map(x => x.month),
       [
-        { name: 'Invoices', color: '#38bdf8', values: monthly.map(x => x.invoices) },
-        { name: 'Expenses', color: '#fb7185', values: monthly.map(x => x.expenses) },
-        { name: 'Assets', color: '#34d399', values: monthly.map(x => x.assets) }
+        { name: 'Invoices', color: '#f5f5f5', values: monthly.map(x => x.invoices) },
+        { name: 'Expenses', color: '#f43f5e', values: monthly.map(x => x.expenses) },
+        { name: 'Assets', color: '#22c55e', values: monthly.map(x => x.assets) }
       ]
     );
     const deptItems = Object.entries(ov.expenseByDepartment || {}).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
-    OJ_CHARTS.renderHorizontalBars(document.getElementById('ov-chart-dept'), deptItems, '#fb7185');
+    OJ_CHARTS.renderHorizontalBars(document.getElementById('ov-chart-dept'), deptItems, '#f43f5e');
   },
 
   async applyOverviewFilter() {

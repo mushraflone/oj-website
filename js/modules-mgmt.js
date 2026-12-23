@@ -219,16 +219,42 @@ window.OJ_MGMT = {
     const ws = OJ_APP.state.workspace;
     const content = ws.websiteContent || [];
     const images = (ws.websiteImages || []).filter(i => String(i['Is Active']).toUpperCase() !== 'FALSE');
+    const posts = ws.posts || [];
     const services = ws.services || [];
 
     el.innerHTML = `
       <div class="tabs">
-        <button class="tab-btn active" onclick="OJ_MGMT.switchCmsTab(this,'cms-content')">Text & Brand Settings</button>
-        <button class="tab-btn" onclick="OJ_MGMT.switchCmsTab(this,'cms-images')">Logo & Images (${images.length})</button>
-        <button class="tab-btn" onclick="OJ_MGMT.switchCmsTab(this,'cms-services')">Services / Links (${services.length})</button>
+        <button class="tab-btn active" onclick="OJ_MGMT.switchCmsTab(this,'cms-posts')">Posts Studio (${posts.length})</button>
+        <button class="tab-btn" onclick="OJ_MGMT.switchCmsTab(this,'cms-images')">Logo & Drive Sync (${images.length})</button>
+        <button class="tab-btn" onclick="OJ_MGMT.switchCmsTab(this,'cms-services')">Profiles / Catalogues (${services.length})</button>
+        <button class="tab-btn" onclick="OJ_MGMT.switchCmsTab(this,'cms-content')">Brand & Settings</button>
       </div>
 
-      <div id="cms-content" class="card">
+      <div id="cms-posts">
+        <div class="table-toolbar">
+          <span class="text-muted" style="font-size:0.84rem;">Publish multi-image carousel posts to any OJ profile (<code>@ojhome</code>, <code>@ojprintstudio</code>, etc.). Each post gets a shareable <code>#post/...</code> gallery link!</span>
+          <button class="btn btn-primary btn-sm" onclick="OJ_MGMT.openPostStudioModal()">+ Publish Post</button>
+        </div>
+        ${posts.length ? `<div class="table-wrap"><table class="data-table">
+          <thead><tr><th>Post</th><th>Profile</th><th>Location</th><th>Images</th><th>Share Link</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>${posts.map(p => {
+            let imgs = [];
+            try { imgs = JSON.parse(p['Images JSON'] || '[]'); } catch (e) {}
+            const link = `${location.origin}${location.pathname}#post/${p['Post ID']}`;
+            return `<tr>
+              <td><strong>${OJ_APP.esc(p['Title'])}</strong><br><span class="text-muted" style="font-size:0.74rem;">${OJ_APP.esc(String(p['Caption'] || '').slice(0, 65))}</span></td>
+              <td><code>@${OJ_APP.esc(p['Handle'])}</code></td>
+              <td>${OJ_APP.esc(p['Location'] || 'All')}</td>
+              <td>${imgs.length}</td>
+              <td><button class="btn btn-ghost btn-sm" onclick="navigator.clipboard.writeText('${OJ_APP.esc(link)}');OJ_APP.toast('Post link copied!','success')">Copy Link</button></td>
+              <td><span class="badge ${p['Status'] === 'Published' ? 'badge-emerald' : ''}">${OJ_APP.esc(p['Status'])}</span></td>
+              <td><button class="btn btn-secondary btn-sm" onclick="OJ_MGMT.openPostStudioModal('${OJ_APP.esc(p['Post ID'])}')">Edit</button></td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>` : `<div class="card empty-state"><div class="empty-icon">📸</div><h4>No posts published yet</h4><p>Publish your first product or update post with photos, caption, tags, location, price label, and PDF catalogue link.</p><button class="btn btn-primary" onclick="OJ_MGMT.openPostStudioModal()">+ Publish First Post</button></div>`}
+      </div>
+
+      <div id="cms-content" class="card hidden">
         <form id="cms-content-form">
           <div class="form-grid">
             ${content.map(c => `<div class="form-group ${c['Value Type'] === 'textarea' ? 'full' : ''}">
@@ -304,7 +330,82 @@ window.OJ_MGMT = {
   switchCmsTab(btn, id) {
     btn.parentElement.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    ['cms-content', 'cms-images', 'cms-services'].forEach(pid => document.getElementById(pid).classList.toggle('hidden', pid !== id));
+    ['cms-posts', 'cms-content', 'cms-images', 'cms-services'].forEach(pid => {
+      const el = document.getElementById(pid);
+      if (el) el.classList.toggle('hidden', pid !== id);
+    });
+  },
+
+  openPostStudioModal(postId) {
+    const ws = OJ_APP.state.workspace;
+    const p = postId ? (ws.posts || []).find(x => x['Post ID'] === postId) : {};
+    const svcs = ws.services || [];
+    let existingUrls = [];
+    try { existingUrls = JSON.parse(p['Images JSON'] || '[]'); } catch (e) {}
+
+    OJ_APP.openModal(postId ? 'Edit Post' : 'Publish New Post (Carousel Gallery)', `
+      <form id="post-studio-form">
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Publish under Profile *</label>
+            <select class="form-control" name="handle">
+              <option value="oj" ${p['Handle'] === 'oj' ? 'selected' : ''}>@oj — Orb Nexus JobNst (Main)</option>
+              ${svcs.map(s => {
+                const h = String(s['Handle'] || s['Service Name'].toLowerCase().replace(/[^a-z0-9]+/g, '')).toLowerCase();
+                return `<option value="${OJ_APP.esc(h)}" ${p['Handle'] === h ? 'selected' : ''}>@${OJ_APP.esc(h)} — ${OJ_APP.esc(s['Service Name'])}</option>`;
+              }).join('')}
+            </select>
+          </div>
+          <div class="form-group"><label class="form-label">Location (for Near Me / Filter)</label><input class="form-control" name="location" value="${OJ_APP.esc(p['Location'] || '')}" placeholder="e.g., Jammu & Kashmir, Srinagar, Global"></div>
+          <div class="form-group full"><label class="form-label">Post / Product Title *</label><input class="form-control" name="title" value="${OJ_APP.esc(p['Title'] || '')}" required placeholder="e.g., Custom Flex Banner Printing"></div>
+          <div class="form-group full"><label class="form-label">Caption / Details</label><textarea class="form-control" name="caption">${OJ_APP.esc(p['Caption'] || '')}</textarea></div>
+          <div class="form-group"><label class="form-label">Tags (comma-separated)</label><input class="form-control" name="tags" value="${OJ_APP.esc(p['Tags'] || '')}" placeholder="print, banner, design"></div>
+          <div class="form-group"><label class="form-label">Price Label (optional)</label><input class="form-control" name="priceLabel" value="${OJ_APP.esc(p['Price Label'] || '')}" placeholder="e.g., Starting ₹99"></div>
+          <div class="form-group"><label class="form-label">Catalogue PDF Link (optional)</label><input class="form-control" name="catalogueLink" value="${OJ_APP.esc(p['Catalogue Link'] || '')}"></div>
+          <div class="form-group"><label class="form-label">Instagram Reels Link (optional)</label><input class="form-control" name="instagramLink" value="${OJ_APP.esc(p['Instagram Link'] || '')}"></div>
+          <div class="form-group full"><label class="form-label">Upload Photos (Select 1 or multiple for Carousel)</label><input class="form-control" type="file" name="files" accept="image/*" multiple></div>
+          <div class="form-group full"><label class="form-label">OR Image URLs (one per line, Drive links auto-convert)</label><textarea class="form-control" name="imageUrls" placeholder="https://drive.google.com/...">${OJ_APP.esc(existingUrls.join('\n'))}</textarea></div>
+          <div class="form-group"><label class="form-label">Status</label><select class="form-control" name="status"><option ${p['Status'] !== 'Draft' ? 'selected' : ''}>Published</option><option ${p['Status'] === 'Draft' ? 'selected' : ''}>Draft</option></select></div>
+          <div class="form-group"><label class="form-label">Custom WhatsApp Number (optional)</label><input class="form-control" name="whatsappNumber" value="${OJ_APP.esc(p['WhatsApp Number'] || '')}" placeholder="Defaults to 6005753920"></div>
+        </div>
+      </form>`, [
+      { label: 'Cancel', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() },
+      { label: 'Publish Post', className: 'btn-primary', onClick: async () => {
+        const f = document.getElementById('post-studio-form');
+        if (!f.reportValidity()) return;
+        const files = [];
+        if (f.files && f.files.files && f.files.files.length) {
+          for (const file of Array.from(f.files.files).slice(0, 6)) {
+            files.push({ base64: await OJ_APP.readFileAsBase64(file), name: file.name, mime: file.type });
+          }
+        }
+        const urls = f.imageUrls.value.split('\n').map(u => OJ_APP.normalizeImgUrl(u.trim())).filter(Boolean);
+        const selOpt = f.handle.options[f.handle.selectedIndex];
+        const profileName = selOpt ? selOpt.text.split('—')[1]?.trim() || selOpt.text : f.handle.value;
+        OJ_APP.setLoading(true);
+        try {
+          const res = await OJ_API.call('posts.save', {
+            postId: postId || '', handle: f.handle.value, profileName,
+            title: f.title.value, caption: f.caption.value, tags: f.tags.value,
+            location: f.location.value, priceLabel: f.priceLabel.value,
+            catalogueLink: f.catalogueLink.value, instagramLink: f.instagramLink.value,
+            whatsappNumber: f.whatsappNumber.value, status: f.status.value,
+            imageUrls: urls, files
+          });
+          if (!res.ok) return OJ_APP.toast(res.error, 'error');
+          await OJ_APP.refreshWorkspace();
+          await OJ_APP.loadPublicData();
+          const fullUrl = `${location.origin}${location.pathname}${res.sharePath}`;
+          OJ_APP.openModal('Post Published!', `
+            <div class="notice notice-emerald">Live on <strong>@${OJ_APP.esc(res.post['Handle'])}</strong>!</div>
+            <p class="text-muted" style="font-size:0.84rem;">Share this direct gallery link with customers:</p>
+            <input class="form-control mb-2" readonly value="${OJ_APP.esc(fullUrl)}" onclick="this.select()">
+            <div class="flex gap-1">
+              <button class="btn btn-primary btn-sm" onclick="navigator.clipboard.writeText('${OJ_APP.esc(fullUrl)}');OJ_APP.toast('Link copied!','success')">Copy Link</button>
+              <a class="btn btn-emerald btn-sm" href="https://wa.me/?text=${encodeURIComponent(res.post['Title'] + ' — ' + fullUrl)}" target="_blank" rel="noopener">Share on WhatsApp</a>
+            </div>`, [{ label: 'Done', className: 'btn-ghost', onClick: () => { OJ_APP.closeModal(); OJ_APP.render(); } }], 'modal-sm');
+        } finally { OJ_APP.setLoading(false); }
+      }}
+    ], 'modal-lg');
   },
 
   async saveWebsiteContent() {
