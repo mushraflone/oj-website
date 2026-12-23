@@ -639,7 +639,8 @@ window.OJ_OPS = {
             </select>` : `<span class="badge">${OJ_APP.esc(b['Status'])}</span>`}</td>
             <td class="flex gap-1 flex-wrap">
               <a class="btn btn-emerald btn-sm" href="https://wa.me/${waNum}?text=${encodeURIComponent(waMsg)}" target="_blank" rel="noopener">WhatsApp</a>
-              ${OJ_APP.can('invoices', 'add') ? `<button class="btn btn-secondary btn-sm" onclick="OJ_OPS.convertBookingToInvoice('${OJ_APP.esc(b['Booking ID'])}')">Invoice</button>` : ''}
+              ${!b['Invoice ID'] && canEdit ? `<button class="btn btn-primary btn-sm" onclick="OJ_OPS.confirmAndAutoInvoice('${OJ_APP.esc(b['Booking ID'])}')">Confirm + Invoice</button>` : (b['Invoice URL'] ? `<a class="btn btn-secondary btn-sm" href="${OJ_APP.esc(b['Invoice URL'])}" target="_blank" rel="noopener">PDF ↗</a>` : '')}
+              ${OJ_APP.can('invoices', 'add') ? `<button class="btn btn-ghost btn-sm" onclick="OJ_OPS.convertBookingToInvoice('${OJ_APP.esc(b['Booking ID'])}')">Edit Inv</button>` : ''}
             </td>
           </tr>`;
         }).join('')}</tbody>
@@ -673,9 +674,106 @@ window.OJ_OPS = {
     }, 60);
   },
 
+  async confirmAndAutoInvoice(bookingId) {
+    OJ_APP.confirm('Confirm Order & Generate Invoice PDF', `Confirm ${bookingId}, generate its invoice, save PDF into Google Drive (Invoices/<Month>/), and notify the customer?`, async () => {
+      OJ_APP.setLoading(true);
+      try {
+        const res = await OJ_API.call('bookings.confirmAndInvoice', { bookingId });
+        if (!res.ok) return OJ_APP.toast(res.error || 'Failed', 'error');
+        await OJ_APP.refreshWorkspace();
+        OJ_APP.toast(`Confirmed! Invoice ${res.invoice['Invoice No']} saved to Drive.`, 'success');
+        OJ_APP.render();
+      } finally { OJ_APP.setLoading(false); }
+    });
+  },
+
   exportBookingsCSV() {
     const list = OJ_APP.state.workspace.bookings || [];
-    const cols = ['Booking ID', 'Booking Date', 'Handle', 'Profile Name', 'Item Title', 'Quantity', 'Customer Name', 'Customer Phone', 'Preferred Date', 'Location', 'Notes', 'Status'];
+    const cols = ['Booking ID', 'Booking Date', 'Handle', 'Profile Name', 'Item Title', 'Product ID', 'Selected Color', 'Selected Size', 'Quantity', 'Total Amount', 'Payment Preference', 'Customer Name', 'Customer Phone', 'Preferred Date', 'Location', 'Notes', 'Status', 'Invoice ID'];
     OJ_APP.exportCSV('OJ_Bookings.csv', cols, list.map(b => cols.map(c => b[c] || '')));
+  },
+
+  // ------------------------------------------------------------------
+  // STOCK MOVEMENT PORTAL (Inventory Ledger + Low-Stock Alerts)
+  // ------------------------------------------------------------------
+  renderStockMovements(el) {
+    const ws = OJ_APP.state.workspace;
+    const moves = ws.stockMovements || [];
+    const posts = ws.posts || [];
+    const lowStock = posts.filter(p => p['Stock Qty'] !== '' && p['Stock Qty'] !== undefined && Number(p['Stock Qty']) <= 5);
+    const totalIn = moves.filter(m => Number(m['Qty Change']) > 0).reduce((s, m) => s + Number(m['Qty Change']), 0);
+    const totalOut = moves.filter(m => Number(m['Qty Change']) < 0).reduce((s, m) => s + Math.abs(Number(m['Qty Change'])), 0);
+
+    el.innerHTML = `
+      <div class="grid grid-3 mb-2">
+        <div class="stat-card"><div class="stat-label">Stock IN (Total Units)</div><div class="stat-value text-emerald">+${totalIn}</div></div>
+        <div class="stat-card"><div class="stat-label">Stock OUT (Orders / Adj.)</div><div class="stat-value text-rose">-${totalOut}</div></div>
+        <div class="stat-card"><div class="stat-label">Low-Stock Alerts (≤ 5)</div><div class="stat-value">${lowStock.length}</div></div>
+      </div>
+
+      ${lowStock.length ? `<div class="notice notice-rose mb-2"><strong>Low Stock:</strong> ${lowStock.map(p => `${OJ_APP.esc(p['Title'])} (${OJ_APP.esc(p['Stock Qty'])})`).join(' · ')}</div>` : ''}
+
+      <div class="table-toolbar">
+        <div class="flex gap-1 flex-wrap">
+          <input class="form-control" style="width:220px;" placeholder="Search product, ID, ref…" oninput="OJ_CORE.filterRows('stk-tbl', this.value)">
+          <select class="form-control" style="width:auto;" onchange="OJ_CORE.filterRows('stk-tbl', this.value)">
+            <option value="">All Types</option>
+            <option>IN - Opening</option><option>IN - Restock</option><option>OUT - Order</option><option>OUT - Damage</option><option>RETURN</option><option>ADJUST</option>
+          </select>
+        </div>
+        <div class="flex gap-1">
+          <button class="btn btn-secondary btn-sm" onclick="OJ_APP.exportCSV('OJ_StockMovements.csv',['Movement ID','Timestamp','Product ID','Product Title','Type','Qty Change','Balance After','Reference ID','Performed By','Remarks'],(OJ_APP.state.workspace.stockMovements||[]).map(m=>[m['Movement ID'],m['Timestamp'],m['Product ID'],m['Product Title'],m['Movement Type'],m['Qty Change'],m['Balance After'],m['Reference ID'],m['Performed By'],m['Remarks']]))">↓ Export CSV</button>
+          <button class="btn btn-primary btn-sm" onclick="OJ_OPS.openStockAdjustModal()">+ Stock In / Adjust</button>
+        </div>
+      </div>
+
+      ${moves.length ? `<div class="table-wrap"><table class="data-table" id="stk-tbl">
+        <thead><tr><th>Timestamp</th><th>Product ID</th><th>Product</th><th>Type</th><th>Change</th><th>Balance</th><th>Ref</th><th>By</th><th>Remarks</th></tr></thead>
+        <tbody>${moves.map(m => `<tr>
+          <td class="text-muted" style="white-space:nowrap;">${OJ_APP.esc(String(m['Timestamp'] || '').slice(0, 19).replace('T', ' '))}</td>
+          <td><code>${OJ_APP.esc(m['Product ID'] || '—')}</code></td>
+          <td><strong>${OJ_APP.esc(m['Product Title'])}</strong></td>
+          <td><span class="badge ${Number(m['Qty Change']) >= 0 ? 'badge-emerald' : 'badge-rose'}">${OJ_APP.esc(m['Movement Type'])}</span></td>
+          <td><strong>${Number(m['Qty Change']) >= 0 ? '+' : ''}${OJ_APP.esc(m['Qty Change'])}</strong></td>
+          <td>${OJ_APP.esc(m['Balance After'])}</td>
+          <td><code>${OJ_APP.esc(m['Reference ID'] || '—')}</code></td>
+          <td>${OJ_APP.esc(m['Performed By'] || '—')}</td>
+          <td class="text-muted">${OJ_APP.esc(m['Remarks'] || '—')}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>` : `<div class="card empty-state"><div class="empty-icon">🔄</div><h4>No stock movements recorded yet</h4><p>Opening stock on published products, customer orders, and manual restocks automatically appear here.</p></div>`}`;
+  },
+
+  openStockAdjustModal() {
+    const posts = OJ_APP.state.workspace.posts || [];
+    if (!posts.length) return OJ_APP.toast('Publish at least one product first.', 'info');
+    OJ_APP.openModal('Stock In / Out Adjustment', `
+      <form id="stk-form">
+        <div class="form-grid">
+          <div class="form-group full"><label class="form-label">Product *</label>
+            <select class="form-control" name="postId">${posts.map(p => `<option value="${OJ_APP.esc(p['Post ID'])}">${OJ_APP.esc(p['Product ID'] || p['Post ID'])} — ${OJ_APP.esc(p['Title'])} (Stock: ${OJ_APP.esc(p['Stock Qty'] === '' ? '∞' : p['Stock Qty'])})</option>`).join('')}</select>
+          </div>
+          <div class="form-group"><label class="form-label">Movement Type</label>
+            <select class="form-control" name="movementType"><option>IN - Restock</option><option>RETURN</option><option>OUT - Damage</option><option>OUT - Offline Sale</option><option>ADJUST</option></select>
+          </div>
+          <div class="form-group"><label class="form-label">Quantity *</label><input class="form-control" type="number" name="qtyChange" required value="10"></div>
+          <div class="form-group"><label class="form-label">Reference ID (Bill/Order)</label><input class="form-control" name="referenceId"></div>
+          <div class="form-group"><label class="form-label">Remarks</label><input class="form-control" name="remarks" placeholder="e.g., Supplier batch received"></div>
+        </div>
+      </form>`, [
+      { label: 'Cancel', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() },
+      { label: 'Save Movement', className: 'btn-primary', onClick: async () => {
+        const f = document.getElementById('stk-form');
+        if (!f.reportValidity()) return;
+        const res = await OJ_API.call('stock.adjust', {
+          postId: f.postId.value, movementType: f.movementType.value,
+          qtyChange: Number(f.qtyChange.value), referenceId: f.referenceId.value, remarks: f.remarks.value
+        });
+        if (!res.ok) return OJ_APP.toast(res.error, 'error');
+        OJ_APP.closeModal();
+        await OJ_APP.refreshWorkspace();
+        OJ_APP.toast(`Stock updated! New balance: ${res.balanceAfter}`, 'success');
+        OJ_APP.render();
+      }}
+    ]);
   }
 };

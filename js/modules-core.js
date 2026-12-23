@@ -326,6 +326,25 @@ window.OJ_CORE = {
           <div class="form-group"><label class="form-label">Photograph (stored privately in Drive)</label><input class="form-control" type="file" name="photo" accept="image/*"></div>
           <div class="form-group full"><label class="form-label">Address</label><textarea class="form-control" name="address">${OJ_APP.esc(e['Address'] || '')}</textarea></div>
           <div class="form-group full"><label class="form-label">Remarks</label><textarea class="form-control" name="remarks">${OJ_APP.esc(e['Remarks'] || '')}</textarea></div>
+          ${!empId ? `
+            <div class="form-group full" style="border-top:1px solid #262626;padding-top:0.85rem;margin-top:0.35rem;">
+              <label class="checkbox-label" style="color:#f5f5f5;font-weight:700;">
+                <input type="checkbox" name="createLogin" checked onchange="document.getElementById('emp-login-box').classList.toggle('hidden',!this.checked)">
+                Create Login Account Now (auto-generate username & password)
+              </label>
+            </div>
+            <div id="emp-login-box" class="form-group full">
+              <div class="form-grid form-grid-3">
+                <div class="form-group"><label class="form-label">Role</label>
+                  <select class="form-control" name="roleCode">
+                    ${(OJ_APP.state.workspace.roles || []).filter(r => r['Role Code'] !== 'FOUNDER' && r['Role Code'] !== 'CUSTOMER').map(r => `<option value="${OJ_APP.esc(r['Role Code'])}" ${r['Role Code'] === 'STAFF' ? 'selected' : ''}>${OJ_APP.esc(r['Role Name'])}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="form-group"><label class="form-label">Username</label><div class="flex gap-1"><input class="form-control" name="loginUsername" id="gen-uname" placeholder="Auto if blank"><button type="button" class="btn btn-secondary btn-sm" onclick="OJ_CORE.genEmpCreds()">↻</button></div></div>
+                <div class="form-group"><label class="form-label">Password</label><input class="form-control" name="loginPassword" id="gen-pwd" placeholder="Auto if blank"></div>
+              </div>
+              <span class="text-dim" style="font-size:0.74rem;">Credentials are shown once right after saving so you can copy/WhatsApp them to the employee. Stored salted SHA-256 only.</span>
+            </div>` : ''}
         </div>
       </form>`, [
       { label: 'Cancel', className: 'btn-secondary', onClick: () => OJ_APP.closeModal() },
@@ -334,9 +353,8 @@ window.OJ_CORE = {
         if (!f.reportValidity()) return;
         let photoBase64 = '', photoName = '', photoMime = '';
         if (f.photo.files && f.photo.files[0]) {
-          photoBase64 = await OJ_APP.readFileAsBase64(f.photo.files[0]);
-          photoName = f.photo.files[0].name;
-          photoMime = f.photo.files[0].type;
+          const comp = await OJ_APP.compressImageFile(f.photo.files[0], 800, 0.8);
+          photoBase64 = comp.base64; photoName = comp.name; photoMime = comp.mime;
         }
         const res = await OJ_API.call('employees.save', {
           employeeId: empId || '', name: f.name.value, mobile: f.mobile.value, email: f.email.value,
@@ -347,12 +365,55 @@ window.OJ_CORE = {
           photoBase64, photoName, photoMime, photoUrl: e['Photograph URL'] || ''
         });
         if (!res.ok) return OJ_APP.toast(res.error, 'error');
+
+        // Auto-create login account & display credentials once
+        if (!empId && f.createLogin && f.createLogin.checked) {
+          const autoUser = (f.loginUsername.value.trim() || f.name.value.toLowerCase().replace(/[^a-z0-9]+/g, '')).slice(0, 14) + (f.loginUsername.value.trim() ? '' : Math.floor(10 + Math.random() * 89));
+          const autoPass = f.loginPassword.value || OJ_CORE.randomPass();
+          const accRes = await OJ_API.call('accounts.save', {
+            employeeId: res.employee['Employee ID'],
+            username: autoUser, password: autoPass,
+            roleCode: f.roleCode.value, isActive: true
+          });
+          await OJ_APP.refreshWorkspace();
+          if (accRes.ok) {
+            const credText = `OJ Account Credentials\nName: ${f.name.value}\nUsername: ${autoUser}\nPassword: ${autoPass}\nLogin: ${location.origin}${location.pathname}#profile`;
+            OJ_APP.openModal('Employee & Login Created!', `
+              <div class="notice notice-emerald"><strong>${OJ_APP.esc(f.name.value)}</strong> (${OJ_APP.esc(res.employee['Employee ID'])}) saved with login access!</div>
+              <pre style="background:#141416;border:1px solid #262626;border-radius:8px;padding:0.85rem;font-size:0.82rem;white-space:pre-wrap;">${OJ_APP.esc(credText)}</pre>
+              <div class="flex gap-1">
+                <button class="btn btn-primary btn-sm" onclick="navigator.clipboard.writeText(${JSON.stringify(credText)});OJ_APP.toast('Credentials copied!','success')">Copy Credentials</button>
+                ${f.mobile.value ? `<a class="btn btn-emerald btn-sm" href="https://wa.me/91${String(f.mobile.value).replace(/\D+/g, '').slice(-10)}?text=${encodeURIComponent(credText)}" target="_blank" rel="noopener">Send via WhatsApp</a>` : ''}
+              </div>`, [{ label: 'Done', className: 'btn-ghost', onClick: () => { OJ_APP.closeModal(); OJ_APP.render(); } }], 'modal-sm');
+            return;
+          } else {
+            OJ_APP.toast('Employee saved, but login creation failed: ' + accRes.error, 'error');
+          }
+        }
         OJ_APP.closeModal();
         await OJ_APP.refreshWorkspace();
         OJ_APP.toast('Employee saved.', 'success');
         OJ_APP.render();
       }}
     ], 'modal-lg');
+    if (!empId) setTimeout(() => this.genEmpCreds(), 40);
+  },
+
+  randomPass() {
+    const chars = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#';
+    let out = '';
+    for (let i = 0; i < 10; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    return out;
+  },
+
+  genEmpCreds() {
+    const f = document.getElementById('emp-form');
+    const u = document.getElementById('gen-uname');
+    const p = document.getElementById('gen-pwd');
+    if (!u || !p) return;
+    const base = (f && f.name && f.name.value ? f.name.value.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 12) : 'ojstaff') || 'ojstaff';
+    u.value = base + Math.floor(10 + Math.random() * 89);
+    p.value = this.randomPass();
   },
 
   toggleEmployeeStatus(empId, newStatus) {

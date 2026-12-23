@@ -225,14 +225,16 @@ window.OJ_DATA = {
     { 'Module Key': 'expenses', 'Label': 'Expenses Records', 'Icon': '💸', 'Group': 'Operations', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 8 },
     { 'Module Key': 'invoices', 'Label': 'Invoices', 'Icon': '🧾', 'Group': 'Finance', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 9 },
     { 'Module Key': 'bookings', 'Label': 'Bookings / Orders', 'Icon': '📋', 'Group': 'Operations', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 10 },
-    { 'Module Key': 'finance', 'Label': 'Finance & Accounts', 'Icon': '🏦', 'Group': 'Finance', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 11 },
-    { 'Module Key': 'meetings', 'Label': 'Meetings', 'Icon': '📅', 'Group': 'Governance', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 12 },
-    { 'Module Key': 'coordination', 'Label': 'Coordination', 'Icon': '🔗', 'Group': 'Governance', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 13 },
-    { 'Module Key': 'reports', 'Label': 'Reports', 'Icon': '📈', 'Group': 'Governance', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 14 },
-    { 'Module Key': 'website', 'Label': 'Website & Posts', 'Icon': '🌐', 'Group': 'Platform', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 15 },
-    { 'Module Key': 'drive', 'Label': 'Drive Management', 'Icon': '☁️', 'Group': 'Platform', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 16 },
-    { 'Module Key': 'settings', 'Label': 'Settings', 'Icon': '⚙️', 'Group': 'Platform', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 17 },
-    { 'Module Key': 'audit_logs', 'Label': 'Audit Logs', 'Icon': '📜', 'Group': 'Platform', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 18 }
+    { 'Module Key': 'stock_movements', 'Label': 'Stock Movements', 'Icon': '🔄', 'Group': 'Operations', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 11 },
+    { 'Module Key': 'messages', 'Label': 'Customer Messages', 'Icon': '💬', 'Group': 'Operations', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 12 },
+    { 'Module Key': 'finance', 'Label': 'Finance & Accounts', 'Icon': '🏦', 'Group': 'Finance', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 13 },
+    { 'Module Key': 'meetings', 'Label': 'Meetings', 'Icon': '📅', 'Group': 'Governance', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 14 },
+    { 'Module Key': 'coordination', 'Label': 'Coordination', 'Icon': '🔗', 'Group': 'Governance', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 15 },
+    { 'Module Key': 'reports', 'Label': 'Reports', 'Icon': '📈', 'Group': 'Governance', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 16 },
+    { 'Module Key': 'website', 'Label': 'Catalog & Posts', 'Icon': '🌐', 'Group': 'Platform', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 17 },
+    { 'Module Key': 'drive', 'Label': 'Drive Management', 'Icon': '☁️', 'Group': 'Platform', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 18 },
+    { 'Module Key': 'settings', 'Label': 'Settings', 'Icon': '⚙️', 'Group': 'Platform', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 19 },
+    { 'Module Key': 'audit_logs', 'Label': 'Audit Logs', 'Icon': '📜', 'Group': 'Platform', 'Route Type': 'internal', 'Target URL': '', 'Is System': 'TRUE', 'Is Active': 'TRUE', 'Sort Order': 20 }
   ],
 
   months: [

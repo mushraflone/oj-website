@@ -132,6 +132,10 @@ window.OJ_API = {
       websiteImages: [],
       posts: [],
       bookings: [],
+      customers: [],
+      stockMovements: [],
+      notifications: [],
+      messages: [],
       assets: [],
       assetCategories: window.OJ_DATA.defaultAssetCategories.map(c => ({ ...c })),
       expenses: [],
@@ -301,7 +305,7 @@ window.OJ_API = {
           const sell = Number(x['Selling Price']) || 0;
           const disc = Number(x['Discount Percent']) || (mrp > sell && sell > 0 ? Math.round(((mrp - sell) / mrp) * 100) : 0);
           return {
-            id: x['Post ID'], sku: x['SKU'] || x['Post ID'],
+            id: x['Post ID'], productId: x['Product ID'] || x['Post ID'], sku: x['SKU'] || x['Post ID'],
             handle: x['Handle'], profileName: x['Profile Name'],
             department: x['Department'] || '', category: x['Category'] || '',
             title: x['Title'], caption: x['Caption'],
@@ -420,6 +424,44 @@ window.OJ_API = {
       return { ok: true, booking: rec, whatsappLink: `https://wa.me/${phone}?text=${encodeURIComponent(msg)}` };
     }
 
+    if (action === 'auth.registerCustomer') {
+      db.customers = db.customers || [];
+      const uname = String(p.username || '').trim().toLowerCase();
+      if (db.accounts.some(a => a['Username'].toLowerCase() === uname)) return { ok: false, error: 'Username already taken.' };
+      if (String(p.password || '').length < 6) return { ok: false, error: 'Password must be at least 6 characters.' };
+      const s = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      const accId = this.uid('ACC');
+      const custId = 'OJ-CUST-' + String(db.customers.length + 1).padStart(4, '0');
+      db.accounts.push({ 'Account ID': accId, 'Employee ID': '', 'Username': uname, 'Password Hash': await this.hashPassword(p.password, s), 'Password Salt': s, 'Role Code': 'CUSTOMER', 'Is Active': 'TRUE', 'Last Login At': now, 'Created At': now });
+      db.customers.push({ 'Customer ID': custId, 'Account ID': accId, 'Full Name': p.fullName, 'Username': uname, 'Mobile': p.mobile || '', 'Email': p.email || '', 'Address': p.address || '', 'City': p.city || '', 'State': p.state || '', 'Created At': now });
+      const rawTok = this.uid('TOK');
+      const sess = { token: rawTok, accountId: accId, employeeId: '', username: uname, roleCode: 'CUSTOMER', expiresAt: new Date(Date.now() + 21600000).toISOString() };
+      db.sessions.push(sess);
+      this.saveLocalDB(db);
+      return { ok: true, token: rawTok, user: { ...sess, customerId: custId, fullName: p.fullName, mobile: p.mobile || '', email: p.email || '', address: p.address || '', city: p.city || '', state: p.state || '', roleName: 'Customer', permissions: {} } };
+    }
+
+    if (action === 'cart.checkout') {
+      const items = Array.isArray(p.items) ? p.items : [];
+      if (!items.length) return { ok: false, error: 'Cart is empty.' };
+      db.bookings = db.bookings || [];
+      const orders = [];
+      let total = 0;
+      for (const it of items) {
+        const res = await this.localDispatch('bookings.create', {
+          handle: it.handle, profileName: it.profileName, itemTitle: it.title,
+          postId: it.postId, productId: it.productId, sku: it.sku, shareLink: it.shareLink,
+          selectedColor: it.color, selectedSize: it.size, unitPrice: it.unitPrice, quantity: it.qty,
+          paymentPreference: p.paymentPreference, customerName: p.customerName, customerPhone: p.customerPhone,
+          location: p.location, notes: p.notes
+        }, token);
+        if (!res.ok) return res;
+        orders.push(res.booking);
+        total += Number(res.booking['Total Amount']) || 0;
+      }
+      return { ok: true, orders, total, whatsappLink: `https://wa.me/916005753920?text=${encodeURIComponent('OJ Cart Order Total: ₹' + total)}` };
+    }
+
     // Verify session
     const sess = db.sessions.find(s => s.token === token && new Date(s.expiresAt).getTime() > Date.now());
     if (!sess) return { ok: false, error: 'Session expired. Please sign in again.', code: 'UNAUTHORIZED' };
@@ -466,6 +508,9 @@ window.OJ_API = {
         websiteImages: cv('website') ? db.websiteImages : [],
         posts: cv('website') ? (db.posts || []).slice().reverse() : [],
         bookings: cv('bookings') ? (db.bookings || []).slice().reverse() : [],
+        stockMovements: (isF || cv('stock_movements')) ? (db.stockMovements || []).slice().reverse() : [],
+        messages: (isF || cv('messages')) ? (db.messages || []) : [],
+        notifications: (db.notifications || []).slice().reverse(),
         auditLogs: (isF || cv('audit_logs')) ? db.auditLogs.slice().reverse() : [],
         drive: { rootFolderName: 'OJ MANAGEMENT SYSTEM', rootFolderUrl: '', folders: db.driveFolders },
         overview: this.buildOverview(db, {})
@@ -864,6 +909,71 @@ window.OJ_API = {
       this.addAudit(db, sess, 'UPDATE_BOOKING', 'bookings', p.bookingId, 'Status -> ' + (p.status || b['Status']));
       this.saveLocalDB(db);
       return { ok: true };
+    }
+
+    if (action === 'posts.deleteWithDrive') {
+      if (!this.localCan(db, sess, 'website', 'delete') && sess.roleCode !== 'FOUNDER') return { ok: false, error: 'Permission denied.' };
+      db.posts = (db.posts || []).filter(x => x['Post ID'] !== p.postId);
+      this.saveLocalDB(db);
+      return { ok: true, drive: { trashed: true } };
+    }
+
+    if (action === 'posts.bulkUpload') {
+      let c = 0;
+      for (const r of (p.rows || [])) {
+        if (!r.title) continue;
+        await this.localDispatch('posts.save', r, token);
+        c++;
+      }
+      return { ok: true, createdCount: c, errors: [] };
+    }
+
+    if (action === 'stock.adjust') {
+      db.stockMovements = db.stockMovements || [];
+      const post = (db.posts || []).find(x => x['Post ID'] === p.postId || x['Product ID'] === p.productId);
+      if (!post) return { ok: false, error: 'Product not found.' };
+      const cur = Number(post['Stock Qty']) || 0;
+      let delta = parseInt(p.qtyChange, 10) || 0;
+      if (/^OUT/i.test(p.movementType || '') && delta > 0) delta = -delta;
+      const next = Math.max(0, cur + delta);
+      post['Stock Qty'] = next;
+      db.stockMovements.push({ 'Movement ID': this.uid('STK'), 'Timestamp': now, 'Product ID': post['Product ID'] || post['Post ID'], 'Post ID': post['Post ID'], 'SKU': post['SKU'], 'Product Title': post['Title'], 'Department': post['Department'], 'Movement Type': p.movementType || 'ADJUST', 'Qty Change': delta, 'Balance After': next, 'Reference ID': p.referenceId || '', 'Performed By': sess.username, 'Remarks': p.remarks || '' });
+      this.saveLocalDB(db);
+      return { ok: true, balanceAfter: next };
+    }
+
+    if (action === 'bookings.confirmAndInvoice') {
+      const bk = (db.bookings || []).find(x => x['Booking ID'] === p.bookingId);
+      if (!bk) return { ok: false, error: 'Order not found.' };
+      const invRes = await this.localDispatch('invoices.save', {
+        customerName: bk['Customer Name'], contactNumber: bk['Customer Phone'],
+        customerAddress: bk['Location'], savePdfToDrive: true,
+        items: [{ description: bk['Item Title'], qty: Number(bk['Quantity']) || 1, rate: Number(bk['Unit Price']) || 0 }]
+      }, token);
+      if (invRes.ok) { bk['Status'] = 'Confirmed'; bk['Invoice ID'] = invRes.invoice['Invoice No']; this.saveLocalDB(db); }
+      return invRes;
+    }
+
+    if (action === 'notifications.list') return { ok: true, notifications: (db.notifications || []).slice().reverse() };
+    if (action === 'notifications.markRead') {
+      (db.notifications || []).forEach(n => { if (p.all || n['Notification ID'] === p.notificationId) n['Is Read'] = 'TRUE'; });
+      this.saveLocalDB(db);
+      return { ok: true };
+    }
+    if (action === 'messages.send') {
+      db.messages = db.messages || [];
+      const m = { 'Message ID': this.uid('MSG'), 'Thread ID': p.threadId || (sess.username + '__' + (p.retailerHandle || 'oj')), 'Timestamp': now, 'Product ID': p.productId || '', 'Product Title': p.productTitle || '', 'Customer Username': sess.roleCode === 'CUSTOMER' ? sess.username : (p.customerUsername || ''), 'Customer Name': p.customerName || sess.username, 'Retailer Handle': p.retailerHandle || 'oj', 'Sender Username': sess.username, 'Sender Role': sess.roleCode, 'Body': p.body, 'Is Read': 'FALSE' };
+      db.messages.push(m);
+      this.saveLocalDB(db);
+      return { ok: true, message: m };
+    }
+    if (action === 'messages.list') return { ok: true, messages: db.messages || [] };
+    if (action === 'orders.mine') return { ok: true, orders: (db.bookings || []).filter(b => b['Customer Account ID'] === sess.accountId).reverse() };
+    if (action === 'auth.updateProfile') {
+      const c = (db.customers || []).find(x => x['Account ID'] === sess.accountId);
+      if (c) Object.assign(c, { 'Full Name': p.fullName, 'Mobile': p.mobile, 'Email': p.email, 'Address': p.address, 'City': p.city, 'State': p.state });
+      this.saveLocalDB(db);
+      return { ok: true, user: { ...sess, ...p, roleName: 'Customer' } };
     }
 
     if (action === 'modules.save') {

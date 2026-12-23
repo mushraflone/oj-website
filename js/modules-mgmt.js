@@ -232,26 +232,32 @@ window.OJ_MGMT = {
 
       <div id="cms-posts">
         <div class="table-toolbar">
-          <span class="text-muted" style="font-size:0.84rem;">Publish multi-image carousel posts to any OJ profile (<code>@ojhome</code>, <code>@ojprintstudio</code>, etc.). Each post gets a shareable <code>#post/...</code> gallery link!</span>
-          <button class="btn btn-primary btn-sm" onclick="OJ_MGMT.openPostStudioModal()">+ Publish Post</button>
+          <input class="form-control" style="width:220px;" placeholder="Search Product ID, title…" oninput="OJ_CORE.filterRows('cat-tbl', this.value)">
+          <div class="flex flex-wrap gap-1">
+            <button class="btn btn-secondary btn-sm" onclick="OJ_MGMT.downloadBulkCsvTemplate()">↓ CSV Template</button>
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer;">↑ Bulk Upload CSV<input type="file" accept=".csv" style="display:none;" onchange="OJ_MGMT.handleBulkCsv(this)"></label>
+            <button class="btn btn-primary btn-sm" onclick="OJ_MGMT.openPostStudioModal()">+ Publish Product</button>
+          </div>
         </div>
-        ${posts.length ? `<div class="table-wrap"><table class="data-table">
-          <thead><tr><th>Post</th><th>Profile</th><th>Location</th><th>Images</th><th>Share Link</th><th>Status</th><th>Actions</th></tr></thead>
+        ${posts.length ? `<div class="table-wrap"><table class="data-table" id="cat-tbl">
+          <thead><tr><th>Product ID</th><th>Product</th><th>Profile / Dept</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>${posts.map(p => {
-            let imgs = [];
-            try { imgs = JSON.parse(p['Images JSON'] || '[]'); } catch (e) {}
             const link = `${location.origin}${location.pathname}#post/${p['Post ID']}`;
             return `<tr>
-              <td><strong>${OJ_APP.esc(p['Title'])}</strong><br><span class="text-muted" style="font-size:0.74rem;">${OJ_APP.esc(String(p['Caption'] || '').slice(0, 65))}</span></td>
-              <td><code>@${OJ_APP.esc(p['Handle'])}</code></td>
-              <td>${OJ_APP.esc(p['Location'] || 'All')}</td>
-              <td>${imgs.length}</td>
-              <td><button class="btn btn-ghost btn-sm" onclick="navigator.clipboard.writeText('${OJ_APP.esc(link)}');OJ_APP.toast('Post link copied!','success')">Copy Link</button></td>
+              <td><code>${OJ_APP.esc(p['Product ID'] || p['Post ID'])}</code></td>
+              <td><strong>${OJ_APP.esc(p['Title'])}</strong><br><span class="text-muted" style="font-size:0.72rem;">${OJ_APP.esc(p['Drive Folder Path'] || '')}</span></td>
+              <td><code>@${OJ_APP.esc(p['Handle'])}</code><br><span class="text-dim" style="font-size:0.72rem;">${OJ_APP.esc(p['Department'] || '')}</span></td>
+              <td>${p['Selling Price'] ? '₹' + OJ_APP.esc(p['Selling Price']) : '—'}${p['Discount Percent'] > 0 ? ` <span class="badge badge-emerald">${p['Discount Percent']}%</span>` : ''}</td>
+              <td>${p['Stock Qty'] !== '' && p['Stock Qty'] !== undefined ? `<span class="badge ${Number(p['Stock Qty']) <= 5 ? 'badge-rose' : 'badge-emerald'}">${OJ_APP.esc(p['Stock Qty'])}</span>` : '∞'}</td>
               <td><span class="badge ${p['Status'] === 'Published' ? 'badge-emerald' : ''}">${OJ_APP.esc(p['Status'])}</span></td>
-              <td><button class="btn btn-secondary btn-sm" onclick="OJ_MGMT.openPostStudioModal('${OJ_APP.esc(p['Post ID'])}')">Edit</button></td>
+              <td class="flex gap-1 flex-wrap">
+                <button class="btn btn-secondary btn-sm" onclick="OJ_MGMT.openPostStudioModal('${OJ_APP.esc(p['Post ID'])}')">Edit</button>
+                <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard.writeText('${OJ_APP.esc(link)}');OJ_APP.toast('Link copied!','success')">Share</button>
+                <button class="btn btn-danger btn-sm" onclick="OJ_MGMT.deleteProductAndDrive('${OJ_APP.esc(p['Post ID'])}','${OJ_APP.esc(p['Title'])}')">Delete</button>
+              </td>
             </tr>`;
           }).join('')}</tbody>
-        </table></div>` : `<div class="card empty-state"><div class="empty-icon">📸</div><h4>No posts published yet</h4><p>Publish your first product or update post with photos, caption, tags, location, price label, and PDF catalogue link.</p><button class="btn btn-primary" onclick="OJ_MGMT.openPostStudioModal()">+ Publish First Post</button></div>`}
+        </table></div>` : `<div class="card empty-state"><div class="empty-icon">📷</div><h4>No products in catalog yet</h4><p>Publish your first product from your phone camera/gallery or import many at once via Bulk CSV Upload.</p><button class="btn btn-primary" onclick="OJ_MGMT.openPostStudioModal()">+ Publish First Product</button></div>`}
       </div>
 
       <div id="cms-content" class="card hidden">
@@ -344,6 +350,16 @@ window.OJ_MGMT = {
     const remaining = Math.max(0, 6 - this._pendingPostFiles.length);
     const batch = files.slice(0, remaining);
     if (!batch.length) return OJ_APP.toast('Maximum 6 photos per product post.', 'info');
+    // For single photo captures/selections, open the interactive Crop & Aspect Ratio editor!
+    if (batch.length === 1 && window.OJ_CROP) {
+      const f = batch[0];
+      inputEl.value = '';
+      OJ_CROP.open(f, (edited) => {
+        this._pendingPostFiles.push(edited);
+        this.renderPendingPostThumbs();
+      });
+      return;
+    }
     OJ_APP.setLoading(true);
     try {
       for (const file of batch) {
@@ -357,6 +373,105 @@ window.OJ_MGMT = {
       OJ_APP.setLoading(false);
       inputEl.value = '';
     }
+  },
+
+  deleteProductAndDrive(postId, title) {
+    OJ_APP.confirm('Delete Product & Drive Media', `Permanently remove "${title}" from the catalog AND move its Google Drive folder + all images to Trash?`, async () => {
+      OJ_APP.setLoading(true);
+      try {
+        const res = await OJ_API.call('posts.deleteWithDrive', { postId });
+        if (!res.ok) return OJ_APP.toast(res.error || 'Delete failed', 'error');
+        await OJ_APP.refreshWorkspace();
+        await OJ_APP.loadPublicData();
+        OJ_APP.toast('Product removed & Drive folder moved to Trash.', 'success');
+        OJ_APP.render();
+      } finally { OJ_APP.setLoading(false); }
+    });
+  },
+
+  downloadBulkCsvTemplate() {
+    OJ_APP.exportCSV('OJ_BulkProducts_Template.csv',
+      ['Title', 'Department', 'Handle', 'MRP', 'Selling Price', 'Stock Qty', 'Unit', 'Colors', 'Sizes', 'Location', 'Tags', 'Caption', 'Image URLs'],
+      [['Cotton Polo T-Shirt', 'Wear Department', 'ojhome', '999', '699', '25', 'pcs', 'Black,White', 'M,L,XL', 'Jammu & Kashmir', 'clothing,polo,wear', 'Soft breathable cotton polo', '']]
+    );
+  },
+
+  async handleBulkCsv(inputEl) {
+    const file = inputEl.files && inputEl.files[0];
+    if (!file) return;
+    const text = await file.text();
+    const lines = text.split(/\r?\n/).filter(l => l.trim());
+    if (lines.length < 2) return OJ_APP.toast('CSV needs a header row plus at least 1 product row.', 'error');
+    const parseLine = (line) => {
+      const out = []; let cur = '', inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') { if (inQ && line[i + 1] === '"') { cur += '"'; i++; } else inQ = !inQ; }
+        else if (ch === ',' && !inQ) { out.push(cur.trim()); cur = ''; }
+        else cur += ch;
+      }
+      out.push(cur.trim()); return out;
+    };
+    const headers = parseLine(lines[0]).map(h => h.toLowerCase());
+    const idx = (name) => headers.findIndex(h => h.includes(name));
+    const rows = lines.slice(1).map(l => {
+      const c = parseLine(l);
+      return {
+        title: c[idx('title')] || '', department: c[idx('department')] || 'General',
+        handle: c[idx('handle')] || 'oj', mrp: c[idx('mrp')] || 0,
+        sellingPrice: c[idx('selling')] || 0, stockQty: c[idx('stock')] || '',
+        unit: c[idx('unit')] || 'pcs', colors: c[idx('color')] || '', sizes: c[idx('size')] || '',
+        location: c[idx('location')] || '', tags: c[idx('tag')] || '',
+        caption: c[idx('caption')] || '', imageUrls: c[idx('image')] || ''
+      };
+    }).filter(r => r.title);
+    inputEl.value = '';
+    if (!rows.length) return OJ_APP.toast('No valid product rows found.', 'error');
+    OJ_APP.setLoading(true);
+    try {
+      const res = await OJ_API.call('posts.bulkUpload', { rows });
+      if (!res.ok) return OJ_APP.toast(res.error || 'Import failed', 'error');
+      await OJ_APP.refreshWorkspace();
+      await OJ_APP.loadPublicData();
+      OJ_APP.toast(`Bulk imported ${res.createdCount} product(s)!`, 'success');
+      OJ_APP.render();
+    } finally { OJ_APP.setLoading(false); }
+  },
+
+  renderMessagesInbox(el) {
+    const msgs = OJ_APP.state.workspace.messages || [];
+    const threads = {};
+    msgs.forEach(m => {
+      const tid = m['Thread ID'] || 'general';
+      if (!threads[tid]) threads[tid] = { threadId: tid, customerName: m['Customer Name'], customerUsername: m['Customer Username'], handle: m['Retailer Handle'], productTitle: m['Product Title'], productId: m['Product ID'], items: [] };
+      threads[tid].items.push(m);
+    });
+    const list = Object.values(threads);
+    el.innerHTML = list.length ? `<div class="flex" style="flex-direction:column;gap:0.9rem;">${list.map(t => `
+      <div class="card">
+        <div class="flex justify-between items-center mb-1">
+          <strong>${OJ_APP.esc(t.customerName || t.customerUsername)} <span class="text-muted">(@${OJ_APP.esc(t.customerUsername)})</span></strong>
+          <span class="badge">${OJ_APP.esc(t.productTitle || '@' + t.handle)}</span>
+        </div>
+        <div style="max-height:220px;overflow-y:auto;padding:0.5rem 0;border-top:1px solid #262626;border-bottom:1px solid #262626;margin:0.5rem 0;">
+          ${t.items.map(m => `<div style="margin-bottom:0.45rem;text-align:${m['Sender Role'] === 'CUSTOMER' ? 'left' : 'right'};">
+            <span style="display:inline-block;padding:0.42rem 0.72rem;border-radius:10px;background:${m['Sender Role'] === 'CUSTOMER' ? '#1c1c1e' : '#16a34a'};color:#fff;font-size:0.84rem;max-width:85%;text-align:left;">${OJ_APP.esc(m['Body'])}</span>
+          </div>`).join('')}
+        </div>
+        <form class="flex gap-1" onsubmit="event.preventDefault();OJ_MGMT.replyThread('${OJ_APP.esc(t.threadId)}','${OJ_APP.esc(t.customerUsername)}','${OJ_APP.esc(t.customerName)}','${OJ_APP.esc(t.handle)}','${OJ_APP.esc(t.productId)}','${OJ_APP.esc(t.productTitle)}',this.msg.value).then(()=>this.reset());">
+          <input class="form-control" name="msg" required placeholder="Reply to customer…">
+          <button class="btn btn-primary btn-sm" type="submit">Send</button>
+        </form>
+      </div>`).join('')}</div>`
+      : `<div class="card empty-state"><div class="empty-icon">💬</div><h4>No customer messages yet</h4><p>Customer questions sent via <strong>Message Seller</strong> on any product appear right here.</p></div>`;
+  },
+
+  async replyThread(threadId, customerUsername, customerName, retailerHandle, productId, productTitle, body) {
+    const res = await OJ_API.call('messages.send', { threadId, customerUsername, customerName, retailerHandle, productId, productTitle, body });
+    if (!res.ok) return OJ_APP.toast(res.error, 'error');
+    await OJ_APP.refreshWorkspace();
+    OJ_APP.toast('Reply sent!', 'success');
+    OJ_APP.render();
   },
 
   renderPendingPostThumbs() {
