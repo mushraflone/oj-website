@@ -50,12 +50,14 @@ window.OJ_PWA = {
 
   updateButtons() {
     document.querySelectorAll('[data-pwa-install]').forEach((btn) => {
-      if (this.isInstalled) {
-        btn.textContent = '✓ OJ App Installed';
-      } else if (this.deferredPrompt) {
-        btn.textContent = '📲 Download OJ App';
+      const label = this.isInstalled ? 'App Installed' : 'Install App';
+      const iconWrap = btn.querySelector('.ig-rail-ico');
+      if (iconWrap) {
+        const spans = btn.querySelectorAll(':scope > span');
+        if (spans.length > 1) spans[spans.length - 1].textContent = label;
+        btn.title = this.isInstalled ? 'OJ App Installed' : 'Install OJ App';
       } else {
-        btn.textContent = '📲 Download OJ App';
+        btn.textContent = this.isInstalled ? '✓ OJ App Installed' : 'Install OJ App';
       }
     });
   },

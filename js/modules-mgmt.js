@@ -363,7 +363,10 @@ window.OJ_MGMT = {
     OJ_APP.setLoading(true);
     try {
       for (const file of batch) {
-        const compressed = await OJ_APP.compressImageFile(file, 1400, 0.82);
+        let compressed = await OJ_APP.compressImageFile(file, 1280, 0.84);
+        if (window.OJ_CROP && window.OJ_CROP.stampWatermarkOnDataUrl) {
+          compressed.base64 = await window.OJ_CROP.stampWatermarkOnDataUrl(compressed.base64, 'br');
+        }
         this._pendingPostFiles.push(compressed);
       }
       this.renderPendingPostThumbs();

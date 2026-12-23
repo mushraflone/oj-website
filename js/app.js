@@ -269,6 +269,7 @@ window.OJ_APP = {
       const res = await window.OJ_API.call('workspace.load', {});
       if (res && res.ok) {
         this.state.workspace = res;
+        if (window.OJ_STORE && typeof window.OJ_STORE.updateBadges === 'function') window.OJ_STORE.updateBadges();
         return true;
       }
       if (res && res.code === 'UNAUTHORIZED') {
@@ -306,6 +307,10 @@ window.OJ_APP = {
     if (h.startsWith('dashboard')) {
       if (!this.state.workspace) {
         this.state.view = 'staff-login';
+      } else if (this.state.workspace.user && this.state.workspace.user.roleCode === 'CUSTOMER') {
+        if (window.OJ_STORE) window.OJ_STORE.state.route = 'home';
+        this.state.view = 'store';
+        location.hash = '#home';
       } else {
         this.state.view = 'dashboard';
         this.state.activeModule = h.split('/')[1] || 'overview';
@@ -886,6 +891,19 @@ window.OJ_APP = {
       });
       if (!res.ok) return this.toast(res.error || 'Invalid credentials', 'error');
       window.OJ_API.setToken(res.token);
+      if (res.user && res.user.roleCode === 'CUSTOMER') {
+        this.state.workspace = { ok: true, user: res.user, notifications: [], messages: [] };
+        this.toast('Welcome, ' + (res.user.fullName || res.user.username) + '!', 'success');
+        this.state.view = 'store';
+        if (window.OJ_STORE) {
+          window.OJ_STORE.go('home');
+          this.render();
+          this.refreshWorkspace(true);
+        } else {
+          this.navigate('home');
+        }
+        return;
+      }
       await this.refreshWorkspace();
       this.toast('Welcome, ' + (res.user.fullName || res.user.username) + '!', 'success');
       this.navigate('dashboard', { module: 'overview' });
@@ -933,7 +951,7 @@ window.OJ_APP = {
         <aside class="sidebar" id="oj-sidebar">
           <div class="sidebar-header">
             <div class="brand" onclick="OJ_APP.navigate('home')">
-              <img class="brand-logo" style="width:48px;height:48px;" src="${this.esc(this.getContent('logo_url', '') || './icons/logo.svg')}" alt="OJ" onerror="this.src='./icons/logo.svg'">
+              <img class="brand-logo" style="width:42px;height:42px;" src="${this.esc(this.getContent('logo_url', '') || './icons/logo.svg?v=4')}" alt="OJ" onerror="this.src='./icons/logo.svg?v=4'">
               <div class="brand-text">
                 <strong>OJ Portal</strong>
                 <span>${this.esc(u.roleName || u.roleCode)}</span>
