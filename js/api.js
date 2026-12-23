@@ -296,15 +296,29 @@ window.OJ_API = {
         hasFounder: db.accounts.some(a => a['Role Code'] === 'FOUNDER'),
         content,
         images: db.websiteImages.filter(i => i['Is Active'] !== 'FALSE'),
-        posts: (db.posts || []).filter(x => x['Status'] !== 'Draft').map(x => ({
-          id: x['Post ID'], handle: x['Handle'], profileName: x['Profile Name'], title: x['Title'], caption: x['Caption'],
-          images: (() => { try { return JSON.parse(x['Images JSON'] || '[]'); } catch (e) { return []; } })(),
-          tags: x['Tags'] || '', location: x['Location'] || '', catalogueLink: x['Catalogue Link'] || '',
-          instagramLink: x['Instagram Link'] || '', priceLabel: x['Price Label'] || '',
-          attributes: (() => { try { return JSON.parse(x['Attributes JSON'] || '[]'); } catch (e) { return []; } })(),
-          whatsappNumber: x['WhatsApp Number'] || '',
-          isFeatured: x['Is Featured'] === 'TRUE', createdAt: x['Created At'] || ''
-        })).reverse(),
+        posts: (db.posts || []).filter(x => x['Status'] !== 'Draft').map(x => {
+          const mrp = Number(x['MRP']) || 0;
+          const sell = Number(x['Selling Price']) || 0;
+          const disc = Number(x['Discount Percent']) || (mrp > sell && sell > 0 ? Math.round(((mrp - sell) / mrp) * 100) : 0);
+          return {
+            id: x['Post ID'], sku: x['SKU'] || x['Post ID'],
+            handle: x['Handle'], profileName: x['Profile Name'],
+            department: x['Department'] || '', category: x['Category'] || '',
+            title: x['Title'], caption: x['Caption'],
+            images: (() => { try { return JSON.parse(x['Images JSON'] || '[]'); } catch (e) { return []; } })(),
+            tags: x['Tags'] || '', location: x['Location'] || '',
+            mrp, sellingPrice: sell, discountPercent: disc,
+            priceLabel: x['Price Label'] || (sell > 0 ? ('₹' + sell) : ''),
+            stockQty: x['Stock Qty'] !== '' && x['Stock Qty'] !== undefined ? Number(x['Stock Qty']) : null,
+            unit: x['Unit'] || 'pcs', colors: x['Colors'] || '', sizes: x['Sizes'] || '',
+            attributes: (() => { try { return JSON.parse(x['Attributes JSON'] || '[]'); } catch (e) { return []; } })(),
+            inquiryOnly: x['Inquiry Only'] === 'TRUE',
+            catalogueLink: x['Catalogue Link'] || '', instagramLink: x['Instagram Link'] || '',
+            whatsappNumber: x['WhatsApp Number'] || '', callNumber: x['Call Number'] || x['WhatsApp Number'] || '',
+            driveFolderPath: x['Drive Folder Path'] || '',
+            isFeatured: x['Is Featured'] === 'TRUE', createdAt: x['Created At'] || ''
+          };
+        }).reverse(),
         departments: db.departments.filter(d => d['Status'] !== 'Inactive').map(d => ({
           id: d['Department ID'], name: d['Department Name'], group: d['Group'],
           description: d['Description'], hodResponsibilities: d['HOD Responsibilities'], imageUrl: d['Image URL']
@@ -384,10 +398,16 @@ window.OJ_API = {
       db.bookings = db.bookings || [];
       const bookingId = 'OJ-BK-' + new Date().getFullYear() + '-' + String(db.bookings.length + 1).padStart(4, '0');
       const handle = String(p.handle || 'oj').toLowerCase().replace(/^@/, '');
+      const qty = Math.max(1, parseInt(p.quantity, 10) || 1);
+      const unitPrice = Number(p.unitPrice) || 0;
+      const totalAmt = unitPrice > 0 ? Math.round(unitPrice * qty * 100) / 100 : 0;
       const rec = {
         'Booking ID': bookingId, 'Booking Date': now.slice(0, 10), 'Handle': handle, 'Profile Name': p.profileName || '@' + handle,
-        'Item Title': p.itemTitle, 'Post ID': p.postId || '', 'Share Link': p.shareLink || '',
-        'Customer Name': p.customerName, 'Customer Phone': p.customerPhone, 'Quantity': Math.max(1, parseInt(p.quantity, 10) || 1),
+        'Item Title': p.itemTitle, 'Post ID': p.postId || '', 'SKU': p.sku || '', 'Share Link': p.shareLink || '',
+        'Selected Color': p.selectedColor || '', 'Selected Size': p.selectedSize || '',
+        'Unit Price': unitPrice || '', 'Quantity': qty, 'Total Amount': totalAmt || '',
+        'Payment Preference': p.paymentPreference || 'Cash / UPI on Confirmation',
+        'Customer Name': p.customerName, 'Customer Phone': p.customerPhone,
         'Preferred Date': p.preferredDate || '', 'Location': p.location || '', 'Notes': p.notes || '',
         'Status': 'New', 'Invoice ID': '', 'Assigned To': '', 'Created At': now, 'Updated At': now
       };
@@ -799,21 +819,36 @@ window.OJ_API = {
       const handle = String(p.handle || 'oj').toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_]/g, '') || 'oj';
       const imgs = Array.isArray(p.imageUrls) ? p.imageUrls.filter(Boolean) : [];
       if (Array.isArray(p.files)) p.files.forEach(f => { if (f && f.base64) imgs.push(f.base64); });
+      const dept = String(p.department || 'General').replace(/[\\/:*?"<>|]+/g, '_');
+      const cat = String(p.category || p.profileName || handle).replace(/[\\/:*?"<>|]+/g, '_');
+      const slug = String(p.title || 'product').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48);
+      const folderPath = `Product Media/${dept}/${cat}/${now.slice(0, 10)}_${slug}_${postId}`;
+      const mrp = Number(p.mrp) || 0;
+      const sell = Number(p.sellingPrice) || 0;
+      const disc = (mrp > sell && sell > 0) ? Math.round(((mrp - sell) / mrp) * 100) : (Number(p.discountPercent) || 0);
       const idx = db.posts.findIndex(x => x['Post ID'] === postId);
       const rec = {
-        'Post ID': postId, 'Handle': handle, 'Profile Name': p.profileName || '@' + handle,
+        'Post ID': postId, 'SKU': p.sku || `OJ-${handle.toUpperCase().slice(0, 4)}-${postId.split('-').pop()}`,
+        'Handle': handle, 'Profile Name': p.profileName || '@' + handle,
+        'Department': p.department || 'General', 'Category': p.category || '',
         'Title': p.title, 'Caption': p.caption || '', 'Images JSON': JSON.stringify(imgs),
-        'Tags': p.tags || '', 'Location': p.location || '', 'Catalogue Link': p.catalogueLink || '',
-        'Instagram Link': p.instagramLink || '', 'Price Label': p.priceLabel || '',
+        'Tags': p.tags || '', 'Location': p.location || '',
+        'MRP': mrp || '', 'Selling Price': sell || '', 'Discount Percent': disc || 0,
+        'Price Label': p.priceLabel || (sell > 0 ? ('₹' + sell) : ''),
+        'Stock Qty': p.stockQty === '' || p.stockQty === undefined ? '' : Math.max(0, parseInt(p.stockQty, 10) || 0),
+        'Unit': p.unit || 'pcs', 'Colors': p.colors || '', 'Sizes': p.sizes || '',
         'Attributes JSON': typeof p.attributes === 'string' ? p.attributes : JSON.stringify(p.attributes || []),
-        'WhatsApp Number': p.whatsappNumber || '', 'Status': p.status || 'Published',
-        'Is Featured': p.isFeatured ? 'TRUE' : 'FALSE', 'Updated At': now
+        'Inquiry Only': p.inquiryOnly ? 'TRUE' : 'FALSE',
+        'Catalogue Link': p.catalogueLink || '', 'Instagram Link': p.instagramLink || '',
+        'WhatsApp Number': p.whatsappNumber || '', 'Call Number': p.callNumber || p.whatsappNumber || '',
+        'Drive Folder Path': folderPath, 'Drive Folder URL': '',
+        'Status': p.status || 'Published', 'Is Featured': p.isFeatured ? 'TRUE' : 'FALSE', 'Updated At': now
       };
       if (idx >= 0) db.posts[idx] = { ...db.posts[idx], ...rec };
       else db.posts.push({ ...rec, 'Created By': sess.username, 'Created At': now });
       this.addAudit(db, sess, 'PUBLISH_POST', 'website', postId, '@' + handle + ': ' + p.title);
       this.saveLocalDB(db);
-      return { ok: true, post: rec, sharePath: '#post/' + postId };
+      return { ok: true, post: rec, sharePath: '#post/' + postId, driveFolderPath: folderPath };
     }
 
     if (action === 'bookings.update') {

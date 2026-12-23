@@ -336,86 +336,173 @@ window.OJ_MGMT = {
     });
   },
 
+  _pendingPostFiles: [],
+
+  async handlePostFilesSelected(inputEl) {
+    if (!inputEl || !inputEl.files || !inputEl.files.length) return;
+    const files = Array.from(inputEl.files);
+    const remaining = Math.max(0, 6 - this._pendingPostFiles.length);
+    const batch = files.slice(0, remaining);
+    if (!batch.length) return OJ_APP.toast('Maximum 6 photos per product post.', 'info');
+    OJ_APP.setLoading(true);
+    try {
+      for (const file of batch) {
+        const compressed = await OJ_APP.compressImageFile(file, 1400, 0.82);
+        this._pendingPostFiles.push(compressed);
+      }
+      this.renderPendingPostThumbs();
+    } catch (err) {
+      OJ_APP.toast('Could not process photo: ' + err.message, 'error');
+    } finally {
+      OJ_APP.setLoading(false);
+      inputEl.value = '';
+    }
+  },
+
+  renderPendingPostThumbs() {
+    const strip = document.getElementById('post-photo-thumbs');
+    if (!strip) return;
+    strip.innerHTML = this._pendingPostFiles.map((f, i) => `
+      <div style="position:relative;width:74px;height:74px;border-radius:8px;overflow:hidden;border:1px solid #363636;flex-shrink:0;">
+        <img src="${f.base64}" style="width:100%;height:100%;object-fit:cover;">
+        <button type="button" onclick="OJ_MGMT._pendingPostFiles.splice(${i},1);OJ_MGMT.renderPendingPostThumbs();"
+          style="position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:999px;background:rgba(0,0,0,0.82);color:#fff;border:none;cursor:pointer;font-size:0.75rem;line-height:1;">×</button>
+      </div>`).join('');
+  },
+
+  recalcPostDiscount() {
+    const f = document.getElementById('post-studio-form');
+    const out = document.getElementById('post-disc-badge');
+    if (!f || !out) return;
+    const mrp = Number(f.mrp.value) || 0;
+    const sell = Number(f.sellingPrice.value) || 0;
+    if (mrp > sell && sell > 0) {
+      const pct = Math.round(((mrp - sell) / mrp) * 100);
+      out.textContent = `${pct}% OFF`;
+      out.className = 'badge badge-emerald';
+    } else {
+      out.textContent = '0% OFF';
+      out.className = 'badge';
+    }
+  },
+
   openPostStudioModal(postId) {
+    this._pendingPostFiles = [];
     const ws = OJ_APP.state.workspace;
     const p = postId ? (ws.posts || []).find(x => x['Post ID'] === postId) : {};
     const svcs = ws.services || [];
+    const depts = ws.departments || [];
+    const userDept = (ws.user && ws.user.department) || '';
     let existingUrls = [];
     try { existingUrls = JSON.parse(p['Images JSON'] || '[]'); } catch (e) {}
     let existingAttrs = [];
     try { existingAttrs = JSON.parse(p['Attributes JSON'] || '[]'); } catch (e) {}
     const attrText = Array.isArray(existingAttrs) ? existingAttrs.map(a => `${a.key}: ${a.value}`).join('\n') : '';
 
-    OJ_APP.openModal(postId ? 'Edit Post' : 'Publish New Post (Carousel Gallery)', `
+    OJ_APP.openModal(postId ? 'Edit Product / Post' : 'Post Product (Phone Camera / Gallery)', `
       <form id="post-studio-form">
+        <div class="notice mb-2" style="font-size:0.78rem;">
+          Photos auto-compress for fast mobile upload and auto-save inside Drive:<br>
+          <code>Product Media/&lt;Department&gt;/&lt;Category&gt;/&lt;Date_Product&gt;/01_product.jpg</code>
+        </div>
+
+        <div class="flex flex-wrap gap-1 mb-2">
+          <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+            📷 Capture Photo
+            <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="OJ_MGMT.handlePostFilesSelected(this)">
+          </label>
+          <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+            🖼️ Pick from Gallery
+            <input type="file" accept="image/*" multiple style="display:none;" onchange="OJ_MGMT.handlePostFilesSelected(this)">
+          </label>
+          <span class="text-dim" style="font-size:0.74rem;align-self:center;">Up to 6 photos (carousel)</span>
+        </div>
+        <div id="post-photo-thumbs" class="flex flex-wrap gap-1 mb-2"></div>
+
         <div class="form-grid">
-          <div class="form-group"><label class="form-label">Publish under Profile *</label>
+          <div class="form-group"><label class="form-label">Department (Drive Folder) *</label>
+            <select class="form-control" name="department">
+              <option value="General">General</option>
+              ${depts.map(d => `<option ${(p['Department'] || userDept) === d['Department Name'] ? 'selected' : ''}>${OJ_APP.esc(d['Department Name'])}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group"><label class="form-label">Profile / Category *</label>
             <select class="form-control" name="handle">
-              <option value="oj" ${p['Handle'] === 'oj' ? 'selected' : ''}>@oj — Orb Nexus JobNst (Main)</option>
+              <option value="oj" ${p['Handle'] === 'oj' ? 'selected' : ''}>@oj — General</option>
               ${svcs.map(s => {
                 const h = String(s['Handle'] || s['Service Name'].toLowerCase().replace(/[^a-z0-9]+/g, '')).toLowerCase();
                 return `<option value="${OJ_APP.esc(h)}" ${p['Handle'] === h ? 'selected' : ''}>@${OJ_APP.esc(h)} — ${OJ_APP.esc(s['Service Name'])}</option>`;
               }).join('')}
             </select>
           </div>
-          <div class="form-group"><label class="form-label">Location (for Near Me / Filter)</label><input class="form-control" name="location" value="${OJ_APP.esc(p['Location'] || '')}" placeholder="e.g., Jammu & Kashmir, Srinagar, Global"></div>
-          <div class="form-group full"><label class="form-label">Post / Product Title *</label><input class="form-control" name="title" value="${OJ_APP.esc(p['Title'] || '')}" required placeholder="e.g., Custom Flex Banner Printing"></div>
-          <div class="form-group full"><label class="form-label">Caption / Details</label><textarea class="form-control" name="caption">${OJ_APP.esc(p['Caption'] || '')}</textarea></div>
-          <div class="form-group"><label class="form-label">Tags (comma-separated)</label><input class="form-control" name="tags" value="${OJ_APP.esc(p['Tags'] || '')}" placeholder="print, banner, design"></div>
-          <div class="form-group"><label class="form-label">Price Label (optional)</label><input class="form-control" name="priceLabel" value="${OJ_APP.esc(p['Price Label'] || '')}" placeholder="e.g., Starting ₹99"></div>
-          <div class="form-group full"><label class="form-label">Product Attributes (one per line, <code>Name: Value</code>)</label><textarea class="form-control" name="attributes" placeholder="Size: M, L, XL&#10;Color: Black, White&#10;Material: Flex / Vinyl&#10;Delivery: Same Day">${OJ_APP.esc(attrText)}</textarea></div>
+          <div class="form-group full"><label class="form-label">Product / Service Title *</label><input class="form-control" name="title" value="${OJ_APP.esc(p['Title'] || '')}" required placeholder="e.g., Cotton Polo T-Shirt / Custom Flex Banner"></div>
+          <div class="form-group"><label class="form-label">MRP / Regular Price (₹)</label><input class="form-control" type="number" step="0.01" min="0" name="mrp" value="${OJ_APP.esc(p['MRP'] || '')}" placeholder="e.g., 999" oninput="OJ_MGMT.recalcPostDiscount()"></div>
+          <div class="form-group"><label class="form-label">Selling Price (₹) <span id="post-disc-badge" class="badge" style="margin-left:4px;">0% OFF</span></label><input class="form-control" type="number" step="0.01" min="0" name="sellingPrice" value="${OJ_APP.esc(p['Selling Price'] || '')}" placeholder="e.g., 699" oninput="OJ_MGMT.recalcPostDiscount()"></div>
+          <div class="form-group"><label class="form-label">Stock Quantity</label><input class="form-control" type="number" min="0" name="stockQty" value="${OJ_APP.esc(p['Stock Qty'] !== undefined ? p['Stock Qty'] : '')}" placeholder="Leave blank for unlimited"></div>
+          <div class="form-group"><label class="form-label">Unit</label><select class="form-control" name="unit">${['pcs', 'kg', 'g', 'litre', 'pair', 'set', 'sqft', 'plate', 'box', 'hour', 'day'].map(u => `<option ${(p['Unit'] || 'pcs') === u ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
+          <div class="form-group"><label class="form-label">Colors (comma-separated)</label><input class="form-control" name="colors" value="${OJ_APP.esc(p['Colors'] || '')}" placeholder="Black, White, Blue"></div>
+          <div class="form-group"><label class="form-label">Sizes / Variants (comma-separated)</label><input class="form-control" name="sizes" value="${OJ_APP.esc(p['Sizes'] || '')}" placeholder="S, M, L, XL"></div>
+          <div class="form-group"><label class="form-label">Location (city / region)</label><input class="form-control" name="location" value="${OJ_APP.esc(p['Location'] || '')}" placeholder="e.g., Jammu & Kashmir, Srinagar, Global"></div>
+          <div class="form-group"><label class="form-label">Search Tags (comma-separated)</label><input class="form-control" name="tags" value="${OJ_APP.esc(p['Tags'] || '')}" placeholder="shirt, clothing, wear, offer"></div>
+          <div class="form-group full"><label class="form-label">Description / Caption</label><textarea class="form-control" name="caption" placeholder="Short product details, features, delivery info…">${OJ_APP.esc(p['Caption'] || '')}</textarea></div>
+          <div class="form-group full"><label class="form-label">Extra Attributes (one per line, <code>Name: Value</code>)</label><textarea class="form-control" name="attributes" placeholder="Material: Cotton&#10;Brand: OJ Wear&#10;Warranty: 6 Months">${OJ_APP.esc(attrText)}</textarea></div>
+          <div class="form-group"><label class="form-label">WhatsApp / Call Number</label><input class="form-control" name="whatsappNumber" value="${OJ_APP.esc(p['WhatsApp Number'] || '')}" placeholder="Defaults to 6005753920"></div>
           <div class="form-group"><label class="form-label">Catalogue PDF Link (optional)</label><input class="form-control" name="catalogueLink" value="${OJ_APP.esc(p['Catalogue Link'] || '')}"></div>
           <div class="form-group"><label class="form-label">Instagram Reels Link (optional)</label><input class="form-control" name="instagramLink" value="${OJ_APP.esc(p['Instagram Link'] || '')}"></div>
-          <div class="form-group full"><label class="form-label">Upload Photos (Select 1 or multiple for Carousel)</label><input class="form-control" type="file" name="files" accept="image/*" multiple></div>
-          <div class="form-group full"><label class="form-label">OR Image URLs (one per line, Drive links auto-convert)</label><textarea class="form-control" name="imageUrls" placeholder="https://drive.google.com/...">${OJ_APP.esc(existingUrls.join('\n'))}</textarea></div>
           <div class="form-group"><label class="form-label">Status</label><select class="form-control" name="status"><option ${p['Status'] !== 'Draft' ? 'selected' : ''}>Published</option><option ${p['Status'] === 'Draft' ? 'selected' : ''}>Draft</option></select></div>
-          <div class="form-group"><label class="form-label">Custom WhatsApp Number (optional)</label><input class="form-control" name="whatsappNumber" value="${OJ_APP.esc(p['WhatsApp Number'] || '')}" placeholder="Defaults to 6005753920"></div>
+          <div class="form-group full"><label class="checkbox-label"><input type="checkbox" name="inquiryOnly" ${String(p['Inquiry Only']).toUpperCase() === 'TRUE' ? 'checked' : ''}> Price on Request / Inquiry Only (hides numeric price)</label></div>
+          <div class="form-group full"><label class="form-label">OR Image URLs (one per line, Drive links auto-convert)</label><textarea class="form-control" name="imageUrls" placeholder="https://drive.google.com/...">${OJ_APP.esc(existingUrls.join('\n'))}</textarea></div>
         </div>
       </form>`, [
       { label: 'Cancel', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() },
-      { label: 'Publish Post', className: 'btn-primary', onClick: async () => {
+      { label: 'Publish Live', className: 'btn-primary', onClick: async () => {
         const f = document.getElementById('post-studio-form');
         if (!f.reportValidity()) return;
-        const files = [];
-        if (f.files && f.files.files && f.files.files.length) {
-          for (const file of Array.from(f.files.files).slice(0, 6)) {
-            files.push({ base64: await OJ_APP.readFileAsBase64(file), name: file.name, mime: file.type });
-          }
-        }
         const urls = f.imageUrls.value.split('\n').map(u => OJ_APP.normalizeImgUrl(u.trim())).filter(Boolean);
         const selOpt = f.handle.options[f.handle.selectedIndex];
-        const profileName = selOpt ? selOpt.text.split('—')[1]?.trim() || selOpt.text : f.handle.value;
-        OJ_APP.setLoading(true);
+        const profileName = selOpt ? (selOpt.text.split('—')[1] || selOpt.text).trim() : f.handle.value;
         const attrs = (f.attributes ? f.attributes.value : '').split('\n').map(line => {
           const i = line.indexOf(':');
           if (i === -1) return null;
           return { key: line.slice(0, i).trim(), value: line.slice(i + 1).trim() };
         }).filter(a => a && a.key && a.value);
+        OJ_APP.setLoading(true);
         try {
           const res = await OJ_API.call('posts.save', {
-            postId: postId || '', handle: f.handle.value, profileName,
+            postId: postId || '', department: f.department.value, category: profileName,
+            handle: f.handle.value, profileName,
             title: f.title.value, caption: f.caption.value, tags: f.tags.value,
-            location: f.location.value, priceLabel: f.priceLabel.value,
-            attributes: attrs,
+            location: f.location.value,
+            mrp: f.mrp.value ? Number(f.mrp.value) : 0,
+            sellingPrice: f.sellingPrice.value ? Number(f.sellingPrice.value) : 0,
+            stockQty: f.stockQty.value, unit: f.unit.value,
+            colors: f.colors.value, sizes: f.sizes.value,
+            attributes: attrs, inquiryOnly: f.inquiryOnly.checked,
             catalogueLink: f.catalogueLink.value, instagramLink: f.instagramLink.value,
-            whatsappNumber: f.whatsappNumber.value, status: f.status.value,
-            imageUrls: urls, files
+            whatsappNumber: f.whatsappNumber.value, callNumber: f.whatsappNumber.value,
+            status: f.status.value, imageUrls: urls, files: this._pendingPostFiles
           });
           if (!res.ok) return OJ_APP.toast(res.error, 'error');
+          this._pendingPostFiles = [];
           await OJ_APP.refreshWorkspace();
           await OJ_APP.loadPublicData();
           const fullUrl = `${location.origin}${location.pathname}${res.sharePath}`;
-          OJ_APP.openModal('Post Published!', `
-            <div class="notice notice-emerald">Live on <strong>@${OJ_APP.esc(res.post['Handle'])}</strong>!</div>
-            <p class="text-muted" style="font-size:0.84rem;">Share this direct gallery link with customers:</p>
+          OJ_APP.openModal('Published Live!', `
+            <div class="notice notice-emerald">
+              <strong>Live on @${OJ_APP.esc(res.post['Handle'])}</strong><br>
+              Drive folder: <code>${OJ_APP.esc(res.driveFolderPath || '')}</code>
+            </div>
+            <p class="text-muted" style="font-size:0.84rem;">Share this direct product link with customers:</p>
             <input class="form-control mb-2" readonly value="${OJ_APP.esc(fullUrl)}" onclick="this.select()">
-            <div class="flex gap-1">
+            <div class="flex flex-wrap gap-1">
               <button class="btn btn-primary btn-sm" onclick="navigator.clipboard.writeText('${OJ_APP.esc(fullUrl)}');OJ_APP.toast('Link copied!','success')">Copy Link</button>
               <a class="btn btn-emerald btn-sm" href="https://wa.me/?text=${encodeURIComponent(res.post['Title'] + ' — ' + fullUrl)}" target="_blank" rel="noopener">Share on WhatsApp</a>
+              ${res.driveFolderUrl ? `<a class="btn btn-secondary btn-sm" href="${OJ_APP.esc(res.driveFolderUrl)}" target="_blank" rel="noopener">Open Drive Folder ↗</a>` : ''}
             </div>`, [{ label: 'Done', className: 'btn-ghost', onClick: () => { OJ_APP.closeModal(); OJ_APP.render(); } }], 'modal-sm');
         } finally { OJ_APP.setLoading(false); }
       }}
     ], 'modal-lg');
+    setTimeout(() => this.recalcPostDiscount(), 40);
   },
 
   async saveWebsiteContent() {

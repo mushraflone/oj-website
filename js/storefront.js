@@ -147,12 +147,15 @@ window.OJ_STORE = {
       const h = String(p.handle || 'oj').toLowerCase().replace(/^@/, '');
       const prof = profilesMap[h] || profilesMap['oj'];
       const imgs = (Array.isArray(p.images) ? p.images : []).map(u => OJ_APP.normalizeImgUrl(u)).filter(Boolean);
-      const tags = this.parseTags(p.tags, [p.title, p.caption, prof.name]);
+      const tags = this.parseTags(p.tags, [p.title, p.caption, prof.name, p.department, p.category]);
       posts.push({
         id: String(p.id),
+        sku: p.sku || String(p.id),
         source: 'post',
         handle: prof.handle,
         profileName: p.profileName || prof.name,
+        department: p.department || '',
+        category: p.category || '',
         profileAvatar: prof.avatarUrl,
         profileIcon: prof.icon,
         title: p.title,
@@ -160,14 +163,23 @@ window.OJ_STORE = {
         images: imgs,
         tags,
         location: p.location || prof.location || 'All Locations',
+        mrp: Number(p.mrp) || 0,
+        sellingPrice: Number(p.sellingPrice) || 0,
+        discountPercent: Number(p.discountPercent) || 0,
         priceLabel: p.priceLabel || '',
+        stockQty: (p.stockQty === null || p.stockQty === undefined || p.stockQty === '') ? null : Number(p.stockQty),
+        unit: p.unit || 'pcs',
+        colors: String(p.colors || '').split(',').map(s => s.trim()).filter(Boolean),
+        sizes: String(p.sizes || '').split(',').map(s => s.trim()).filter(Boolean),
         attributes: Array.isArray(p.attributes) ? p.attributes : [],
+        inquiryOnly: !!p.inquiryOnly,
         catalogueLink: p.catalogueLink || prof.catalogueLink || '',
         instagramLink: p.instagramLink || prof.instagramLink || '',
         whatsappNumber: p.whatsappNumber || prof.whatsappNumber || '6005753920',
+        callNumber: p.callNumber || p.whatsappNumber || prof.whatsappNumber || '6005753920',
         isFeatured: !!p.isFeatured,
         createdAt: p.createdAt || '',
-        searchBlob: `${p.title} ${p.caption} ${prof.name} @${prof.handle} ${p.location || ''} ${tags.join(' ')}`.toLowerCase()
+        searchBlob: `${p.title} ${p.caption} ${prof.name} @${prof.handle} ${p.department || ''} ${p.category || ''} ${p.location || ''} ${p.colors || ''} ${p.sizes || ''} ${tags.join(' ')}`.toLowerCase()
       });
     });
 
@@ -210,34 +222,7 @@ window.OJ_STORE = {
         });
       });
 
-    // 3. One showcase card per customer-facing business profile (ensures every profile has a browseable post/item)
-    Object.values(profilesMap).forEach(pr => {
-      if (pr.handle === 'oj') return;
-      const alreadyHas = posts.some(p => p.handle === pr.handle);
-      if (alreadyHas && !pr.isFlagship) return;
-      const tags = this.parseTags('', [pr.name, pr.location]);
-      posts.push({
-        id: 'biz-' + pr.handle,
-        source: 'profile-card',
-        handle: pr.handle,
-        profileName: pr.name,
-        profileAvatar: pr.avatarUrl,
-        profileIcon: pr.icon,
-        title: pr.name,
-        caption: pr.bio,
-        images: pr.avatarUrl ? [pr.avatarUrl] : [],
-        tags,
-        location: pr.location,
-        priceLabel: '',
-        catalogueLink: pr.catalogueLink,
-        instagramLink: pr.instagramLink,
-        whatsappNumber: pr.whatsappNumber,
-        isFeatured: pr.isFlagship,
-        createdAt: '',
-        searchBlob: `${pr.name} @${pr.handle} ${pr.bio} ${pr.location} ${tags.join(' ')}`.toLowerCase()
-      });
-    });
-
+    // No fake/placeholder auto-generated business posts — only REAL published Posts & real Drive Media!
     const profiles = Object.values(profilesMap);
     return { profiles, profilesMap, posts };
   },
@@ -380,7 +365,7 @@ window.OJ_STORE = {
               <span class="ig-rail-ico">↓</span><span>Install App</span>
             </button>
             <button class="ig-rail-item" onclick="OJ_STORE.openPortalMenu()">
-              <span class="ig-rail-ico">☰</span><span>Portal / Login</span>
+              <span class="ig-rail-ico">☰</span><span>Menu</span>
             </button>
           </div>
         </aside>
@@ -391,10 +376,7 @@ window.OJ_STORE = {
               <img class="brand-logo" style="width:32px;height:32px;" src="./icons/logo.svg?v=4" alt="OJ">
               <div class="brand-text"><strong style="font-size:1rem;">OJ</strong></div>
             </div>
-            <div class="flex items-center gap-1">
-              ${this.renderLocationDropdown()}
-              <button class="ig-icon-btn" onclick="OJ_STORE.openPortalMenu()" aria-label="Menu">☰</button>
-            </div>
+            <button class="ig-icon-btn" onclick="OJ_STORE.openPortalMenu()" aria-label="Menu">☰</button>
           </header>
 
           <div class="ig-main-wrap">
@@ -522,24 +504,29 @@ window.OJ_STORE = {
 
     const feedHeader = `
       <div class="feed-topbar">
-        <span style="font-size:0.84rem;font-weight:700;">${follows.size ? `Following (${follows.size})` : 'Home'}</span>
-        <div class="flex items-center gap-1">
-          ${this.renderLocationDropdown()}
-        </div>
+        <span style="font-size:0.86rem;font-weight:700;">${follows.size ? `Following (${follows.size})` : 'Home'}</span>
+        ${OJ_APP.state.workspace && (OJ_APP.state.workspace.user.roleCode === 'FOUNDER' || OJ_APP.can('website', 'add'))
+          ? `<button class="btn btn-primary btn-sm" onclick="OJ_MGMT.openPostStudioModal()">+ Post</button>` : ''}
       </div>`;
 
-    if (follows.size === 0) {
-      const flagships = profiles.filter(p => p.handle !== 'oj').sort((a, b) => (b.isFlagship ? 1 : 0) - (a.isFlagship ? 1 : 0)).slice(0, 8);
-      main.innerHTML = feedHeader + storiesHtml + `
-        <div class="card mb-2">
-          <h3 class="mt-0 mb-1" style="font-size:1.05rem;">Follow OJ Businesses to Build Your Feed</h3>
-          <p class="text-muted mb-2" style="font-size:0.84rem;">Your Home feed stays clean and personal — only posts and updates from the profiles you follow appear here.</p>
-          ${flagships.map(p => this.renderProfileRow(p)).join('')}
-          <div class="flex gap-1 mt-2">
-            <button class="btn btn-primary btn-sm" onclick="OJ_STORE.go('explore')">Explore All Posts</button>
-            <button class="btn btn-secondary btn-sm" onclick="OJ_STORE.go('businesses')">Browse All Profiles</button>
-          </div>
+    // Show clean honest empty state if no real posts exist yet
+    if (posts.length === 0) {
+      const canPost = OJ_APP.state.workspace && (OJ_APP.state.workspace.user.roleCode === 'FOUNDER' || OJ_APP.can('website', 'add'));
+      main.innerHTML = feedHeader + `
+        <div class="card empty-state" style="padding:3rem 1.4rem;">
+          <div class="empty-icon">📷</div>
+          <h4>No products posted yet</h4>
+          <p>Real products, offers, and updates posted by OJ staff will appear right here — no fake placeholders.</p>
+          ${canPost
+            ? `<button class="btn btn-primary btn-sm" onclick="OJ_MGMT.openPostStudioModal()">+ Post Your First Product</button>`
+            : `<button class="btn btn-secondary btn-sm" onclick="OJ_STORE.go('businesses')">Browse OJ Businesses</button>`}
         </div>`;
+      return;
+    }
+
+    if (follows.size === 0) {
+      const feedPosts = this.filterByLocation(posts);
+      main.innerHTML = feedHeader + storiesHtml + `<div class="ig-feed">${feedPosts.map(p => this.renderPostCard(p)).join('')}</div>`;
       return;
     }
 
@@ -564,6 +551,17 @@ window.OJ_STORE = {
       </div>`;
   },
 
+  _selectedVariant: {},
+
+  pickVariant(postId, kind, val, btn) {
+    this._selectedVariant[postId] = this._selectedVariant[postId] || {};
+    this._selectedVariant[postId][kind] = val;
+    if (btn && btn.parentElement) {
+      btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+  },
+
   renderPostCard(p) {
     const likes = new Set(this.getLS('oj_liked_posts', []));
     const saves = new Set(this.getLS('oj_saved_posts', []));
@@ -572,6 +570,13 @@ window.OJ_STORE = {
     const idx = this.state.carouselIdx[p.id] || 0;
     const imgCount = p.images.length;
     const activeImg = imgCount ? p.images[idx % imgCount] : '';
+    const sel = this._selectedVariant[p.id] || {};
+    const outOfStock = (p.stockQty === 0);
+    const lowStock = (p.stockQty !== null && p.stockQty > 0 && p.stockQty <= 5);
+    const waNum = String(p.whatsappNumber || '6005753920').replace(/\D+/g, '');
+    const callNum = String(p.callNumber || p.whatsappNumber || '6005753920').replace(/[^\d+]/g, '');
+    const waFull = waNum.length === 10 ? '91' + waNum : waNum;
+    const waMsg = `Hello OJ, I'm interested in ${p.title}${p.sku ? ' [' + p.sku + ']' : ''}${sel.color ? ' | Color: ' + sel.color : ''}${sel.size ? ' | Size: ' + sel.size : ''}${p.sellingPrice > 0 ? ' | Price: ₹' + p.sellingPrice : ''} (${this.shareUrl('#post/' + p.id)})`;
 
     return `
       <article class="ig-post">
@@ -598,20 +603,39 @@ window.OJ_STORE = {
         <div class="ig-post-actions">
           <div class="flex items-center gap-2">
             <button class="ig-act-btn ${liked ? 'is-liked' : ''}" onclick="OJ_STORE.toggleLike('${OJ_APP.esc(p.id)}',this)" aria-label="Like">${liked ? '♥' : '♡'}</button>
-            <button class="ig-act-btn" onclick="OJ_STORE.openBookingModal('${OJ_APP.esc(p.id)}')" aria-label="Book / Order">📋</button>
+            <button class="ig-act-btn" onclick="OJ_STORE.openBookingModal('${OJ_APP.esc(p.id)}')" aria-label="Buy / Order">🛒</button>
             <button class="ig-act-btn" onclick="OJ_STORE.copyLink('#post/${OJ_APP.esc(p.id)}','${OJ_APP.esc(p.title)}')" aria-label="Share">↗</button>
           </div>
           <button class="ig-act-btn ${saved ? 'is-saved' : ''}" onclick="OJ_STORE.toggleSave('${OJ_APP.esc(p.id)}',this)" aria-label="Save">${saved ? '★' : '☆'}</button>
         </div>
 
         <div class="ig-post-body">
-          <p class="ig-post-caption"><strong>@${OJ_APP.esc(p.handle)}</strong> ${OJ_APP.esc(p.title)}${p.priceLabel ? ` · <strong>${OJ_APP.esc(p.priceLabel)}</strong>` : ''} — ${OJ_APP.esc(p.caption)}</p>
+          <div class="flex justify-between items-center flex-wrap gap-1 mb-1">
+            <strong style="font-size:0.96rem;">${OJ_APP.esc(p.title)}</strong>
+            ${outOfStock ? `<span class="badge badge-rose">Out of Stock</span>` : (lowStock ? `<span class="badge badge-amber">Only ${p.stockQty} left</span>` : (p.stockQty !== null ? `<span class="badge badge-emerald">In Stock</span>` : ''))}
+          </div>
+
+          ${p.inquiryOnly ? `<div class="text-muted mb-1" style="font-size:0.84rem;font-weight:600;">Price on Request</div>`
+            : (p.sellingPrice > 0 ? `<div class="flex items-center flex-wrap gap-1 mb-1">
+                <strong style="font-size:1.12rem;color:#ffffff;">₹${Number(p.sellingPrice).toLocaleString('en-IN')}</strong>
+                <span class="text-muted" style="font-size:0.78rem;">/ ${OJ_APP.esc(p.unit || 'pcs')}</span>
+                ${p.mrp > p.sellingPrice ? `<span style="text-decoration:line-through;color:#737373;font-size:0.84rem;">₹${Number(p.mrp).toLocaleString('en-IN')}</span>` : ''}
+                ${p.discountPercent > 0 ? `<span class="badge badge-emerald">${p.discountPercent}% OFF</span>` : ''}
+              </div>` : '')}
+
+          <p class="ig-post-caption"><strong>@${OJ_APP.esc(p.handle)}</strong> ${OJ_APP.esc(p.caption)}</p>
+
+          ${Array.isArray(p.colors) && p.colors.length ? `<div class="attr-grid"><span style="font-size:0.74rem;color:#737373;align-self:center;">Color:</span>${p.colors.map(c => `<button type="button" class="ig-tag-chip ${sel.color === c ? 'active' : ''}" onclick="OJ_STORE.pickVariant('${OJ_APP.esc(p.id)}','color','${OJ_APP.esc(c)}',this)">${OJ_APP.esc(c)}</button>`).join('')}</div>` : ''}
+          ${Array.isArray(p.sizes) && p.sizes.length ? `<div class="attr-grid"><span style="font-size:0.74rem;color:#737373;align-self:center;">Size:</span>${p.sizes.map(s => `<button type="button" class="ig-tag-chip ${sel.size === s ? 'active' : ''}" onclick="OJ_STORE.pickVariant('${OJ_APP.esc(p.id)}','size','${OJ_APP.esc(s)}',this)">${OJ_APP.esc(s)}</button>`).join('')}</div>` : ''}
           ${Array.isArray(p.attributes) && p.attributes.length ? `<div class="attr-grid">${p.attributes.map(a => `<span class="attr-pill"><span>${OJ_APP.esc(a.key)}:</span> ${OJ_APP.esc(a.value)}</span>`).join('')}</div>` : ''}
+
           <div class="ig-post-tags">${p.tags.slice(0, 5).map(t => `<button onclick="OJ_STORE.searchTag('${OJ_APP.esc(t)}')">#${OJ_APP.esc(t)}</button>`).join('')}</div>
-          <div class="flex flex-wrap gap-1">
-            <button class="btn btn-primary btn-sm" onclick="OJ_STORE.openBookingModal('${OJ_APP.esc(p.id)}')">Book / Order</button>
-            <a class="btn btn-emerald btn-sm" href="${OJ_APP.waLink(`Hello OJ, I would like to enquire about ${p.title} (${this.shareUrl('#post/' + p.id)}).`)}" target="_blank" rel="noopener">WhatsApp</a>
-            ${p.catalogueLink ? `<a class="btn btn-secondary btn-sm" href="${OJ_APP.esc(p.catalogueLink)}" target="_blank" rel="noopener">Catalogue</a>` : ''}
+
+          <div class="flex flex-wrap gap-1 mt-1">
+            <button class="btn btn-primary btn-sm" ${outOfStock ? 'disabled' : ''} onclick="OJ_STORE.openBookingModal('${OJ_APP.esc(p.id)}')">${p.inquiryOnly ? 'Request Quote' : (outOfStock ? 'Out of Stock' : 'Buy / Order Now')}</button>
+            <a class="btn btn-emerald btn-sm" href="https://wa.me/${waFull}?text=${encodeURIComponent(waMsg)}" target="_blank" rel="noopener">WhatsApp</a>
+            <a class="btn btn-secondary btn-sm" href="tel:${OJ_APP.esc(callNum)}">Call</a>
+            ${p.catalogueLink ? `<a class="btn btn-ghost btn-sm" href="${OJ_APP.esc(p.catalogueLink)}" target="_blank" rel="noopener">Catalogue</a>` : ''}
           </div>
         </div>
       </article>`;
@@ -803,26 +827,27 @@ window.OJ_STORE = {
 
     if (!u) {
       main.innerHTML = `
-        <div class="card mb-2" style="text-align:center;padding:2rem 1.4rem;">
-          <img src="./icons/logo.svg?v=4" alt="OJ" style="width:64px;height:64px;margin:0 auto 0.8rem;">
-          <h2 class="mt-0 mb-1">Your OJ Account</h2>
-          <p class="text-muted" style="max-width:44ch;margin:0 auto 1.25rem;font-size:0.88rem;">
-            Sign in with your <strong>Staff</strong> or <strong>Founder</strong> account to post products, manage departments, handle bookings, and view office records.
-          </p>
-          <div class="flex justify-center flex-wrap gap-1" style="justify-content:center;">
-            <button class="btn btn-primary" onclick="OJ_APP.navigate('staff-login')">Staff Login</button>
-            <button class="btn btn-secondary" onclick="OJ_APP.navigate('founder-login')">Founder Login</button>
+        <div class="card mb-2" style="padding:1.8rem 1.4rem;">
+          <div class="text-center mb-2">
+            <img src="./icons/logo.svg?v=4" alt="OJ" style="width:54px;height:54px;margin:0 auto 0.65rem;">
+            <h2 class="mt-0 mb-1">Sign In</h2>
+            <p class="text-muted mb-0" style="font-size:0.84rem;">Enter your OJ username & password — your role and access are detected automatically.</p>
           </div>
-          <div class="ig-stats" style="justify-content:center;margin-top:1.4rem;padding-top:1rem;border-top:1px solid #262626;">
+          <form onsubmit="OJ_APP.handleLogin(event, 'auto')" style="max-width:340px;margin:0 auto;">
+            <div class="form-group"><label class="form-label">Username</label><input class="form-control" name="username" required autocomplete="username"></div>
+            <div class="form-group"><label class="form-label">Password</label><input class="form-control" type="password" name="password" required autocomplete="current-password"></div>
+            <button class="btn btn-primary w-full mt-1" type="submit">Sign In</button>
+          </form>
+          <div class="ig-stats" style="justify-content:center;margin-top:1.25rem;padding-top:1rem;border-top:1px solid #262626;">
             <span><strong>${follows.size}</strong> following</span>
             <span><strong>${saved.length}</strong> saved</span>
-            <span><strong>${myBk.length}</strong> bookings</span>
+            <span><strong>${myBk.length}</strong> orders</span>
           </div>
         </div>
         <div class="ig-menu-list">
-          <button class="ig-menu-item" onclick="OJ_STORE.go('user-profile',{handle:'oj'})"><span>Official @oj Company Page (Orb Nexus JobNst)</span><span>→</span></button>
-          <button class="ig-menu-item" onclick="OJ_STORE.go('saved')"><span>My Saved Posts & Bookings</span><span>→</span></button>
-          <button class="ig-menu-item" onclick="OJ_PWA.triggerInstall()"><span>Download OJ Android App</span><span>↓</span></button>
+          <button class="ig-menu-item" onclick="OJ_STORE.go('user-profile',{handle:'oj'})"><span>About OJ (Orb Nexus JobNst)</span><span>→</span></button>
+          <button class="ig-menu-item" onclick="OJ_STORE.go('saved')"><span>My Saved Items & Orders</span><span>→</span></button>
+          <button class="ig-menu-item" onclick="OJ_PWA.triggerInstall()"><span>Install OJ Android App</span><span>↓</span></button>
           <a class="ig-menu-item" href="${OJ_APP.waLink()}" target="_blank" rel="noopener"><span>WhatsApp Support (${OJ_APP.esc(OJ_APP.getContent('whatsapp_number', '6005753920'))})</span><span>↗</span></a>
         </div>`;
       return;
@@ -992,22 +1017,34 @@ window.OJ_STORE = {
   openBookingModal(postId) {
     const p = this._postMap && this._postMap[postId];
     if (!p) return;
+    const sel = this._selectedVariant[postId] || {};
     const shareLink = this.shareUrl('#post/' + p.id);
-    OJ_APP.openModal(`Book / Order — ${p.title}`, `
+    const unitPrice = Number(p.sellingPrice) || 0;
+    OJ_APP.openModal(`${p.inquiryOnly ? 'Request Quote' : 'Buy / Order'} — ${p.title}`, `
       <form id="oj-booking-form">
-        <div class="notice mb-2">Request sent directly to <strong>${OJ_APP.esc(p.profileName)} (@${OJ_APP.esc(p.handle)})</strong>. No account or advance payment required.</div>
+        <div class="notice mb-2">
+          <strong>${OJ_APP.esc(p.title)}</strong>${unitPrice > 0 ? ` · ₹${unitPrice.toLocaleString('en-IN')} / ${OJ_APP.esc(p.unit || 'pcs')}` : ''}<br>
+          <span class="text-muted">Direct order to @${OJ_APP.esc(p.handle)}. No account needed.</span>
+        </div>
         <input type="text" name="_hp" style="display:none;" tabindex="-1" autocomplete="off">
         <div class="form-grid">
           <div class="form-group"><label class="form-label">Your Name *</label><input class="form-control" name="customerName" required></div>
           <div class="form-group"><label class="form-label">Mobile / WhatsApp *</label><input class="form-control" name="customerPhone" required placeholder="10-digit number"></div>
-          <div class="form-group"><label class="form-label">Quantity</label><input class="form-control" type="number" name="quantity" min="1" value="1"></div>
+          ${Array.isArray(p.colors) && p.colors.length ? `<div class="form-group"><label class="form-label">Color</label><select class="form-control" name="selectedColor">${p.colors.map(c => `<option ${sel.color === c ? 'selected' : ''}>${OJ_APP.esc(c)}</option>`).join('')}</select></div>` : ''}
+          ${Array.isArray(p.sizes) && p.sizes.length ? `<div class="form-group"><label class="form-label">Size / Variant</label><select class="form-control" name="selectedSize">${p.sizes.map(s => `<option ${sel.size === s ? 'selected' : ''}>${OJ_APP.esc(s)}</option>`).join('')}</select></div>` : ''}
+          <div class="form-group"><label class="form-label">Quantity</label><input class="form-control" type="number" name="quantity" min="1" value="1" oninput="const t=document.getElementById('bk-live-total');if(t){t.textContent=${unitPrice}>0?'Total: ₹'+(Math.max(1,Number(this.value)||1)*${unitPrice}).toLocaleString('en-IN'):'Price on Confirmation';}"></div>
+          <div class="form-group"><label class="form-label">Payment Preference</label><select class="form-control" name="paymentPreference"><option>Cash on Delivery</option><option>UPI on Confirmation</option><option>Bank Transfer</option></select></div>
           <div class="form-group"><label class="form-label">Preferred Date (optional)</label><input class="form-control" type="date" name="preferredDate"></div>
-          <div class="form-group full"><label class="form-label">Your Location / Address</label><input class="form-control" name="location" value="${OJ_APP.esc(this.state.userCity || (p.location !== 'All Locations' && p.location !== 'Global' ? p.location : ''))}" placeholder="City / District / Area"></div>
-          <div class="form-group full"><label class="form-label">Notes / Selected Options</label><textarea class="form-control" name="notes" placeholder="Sizes, colors, timings, custom printing details, etc.">${OJ_APP.esc(Array.isArray(p.attributes) && p.attributes.length ? p.attributes.map(a => `${a.key}: ${a.value}`).join(' | ') : '')}</textarea></div>
+          <div class="form-group"><label class="form-label">City / Delivery Address</label><input class="form-control" name="location" value="${OJ_APP.esc(this.state.userCity || (p.location !== 'All Locations' && p.location !== 'Global' ? p.location : ''))}" placeholder="Address / Landmark"></div>
+          <div class="form-group full"><label class="form-label">Notes</label><textarea class="form-control" name="notes" placeholder="Extra instructions, delivery timing, etc."></textarea></div>
+        </div>
+        <div class="flex justify-between items-center mt-1" style="padding:0.65rem 0.9rem;background:#141416;border-radius:8px;border:1px solid #262626;">
+          <span class="text-muted" style="font-size:0.82rem;">Order Estimate</span>
+          <strong id="bk-live-total" style="font-size:1rem;">${unitPrice > 0 ? 'Total: ₹' + unitPrice.toLocaleString('en-IN') : 'Price on Confirmation'}</strong>
         </div>
       </form>`, [
       { label: 'Cancel', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() },
-      { label: 'Confirm Booking', className: 'btn-primary', onClick: async () => {
+      { label: 'Place Order', className: 'btn-primary', onClick: async () => {
         const f = document.getElementById('oj-booking-form');
         if (!f.reportValidity()) return;
         OJ_APP.setLoading(true);
@@ -1015,20 +1052,23 @@ window.OJ_STORE = {
           const res = await OJ_API.call('bookings.create', {
             _hp: f._hp.value,
             handle: p.handle, profileName: p.profileName, itemTitle: p.title,
-            postId: p.id, shareLink, whatsappNumber: p.whatsappNumber,
+            postId: p.id, sku: p.sku || '', shareLink, whatsappNumber: p.whatsappNumber,
+            selectedColor: f.selectedColor ? f.selectedColor.value : (sel.color || ''),
+            selectedSize: f.selectedSize ? f.selectedSize.value : (sel.size || ''),
+            unitPrice, paymentPreference: f.paymentPreference.value,
             customerName: f.customerName.value, customerPhone: f.customerPhone.value,
             quantity: Number(f.quantity.value) || 1, preferredDate: f.preferredDate.value,
             location: f.location.value, notes: f.notes.value
           });
-          if (!res.ok) return OJ_APP.toast(res.error || 'Booking failed.', 'error');
+          if (!res.ok) return OJ_APP.toast(res.error || 'Order failed.', 'error');
           const mine = this.getLS('oj_my_bookings', []);
           mine.push(res.booking);
           this.setLS('oj_my_bookings', mine);
-          OJ_APP.openModal('Booking Received!', `
-            <div class="notice notice-emerald"><strong>Booking ID:</strong> <code>${OJ_APP.esc(res.booking['Booking ID'])}</code></div>
-            <p class="text-muted">Saved to OJ Office Management System! Tap below to send your instant confirmation ping on WhatsApp.</p>
+          OJ_APP.openModal('Order Received!', `
+            <div class="notice notice-emerald"><strong>Order ID:</strong> <code>${OJ_APP.esc(res.booking['Booking ID'])}</code></div>
+            <p class="text-muted">Saved directly to OJ Office Management System. Tap below to confirm instantaneously on WhatsApp.</p>
             <a class="btn btn-emerald w-full" href="${OJ_APP.esc(res.whatsappLink)}" target="_blank" rel="noopener">Confirm on WhatsApp →</a>`, [
-            { label: 'View My Bookings', className: 'btn-secondary', onClick: () => { OJ_APP.closeModal(); this.state.savedTab = 'bookings'; this.go('saved'); } },
+            { label: 'View My Orders', className: 'btn-secondary', onClick: () => { OJ_APP.closeModal(); this.state.savedTab = 'bookings'; this.go('saved'); } },
             { label: 'Done', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() }
           ], 'modal-sm');
         } catch (err) {
@@ -1041,14 +1081,13 @@ window.OJ_STORE = {
   },
 
   openPortalMenu() {
-    OJ_APP.openModal('OJ Menu', `
+    const loggedIn = !!(OJ_APP.state.workspace && OJ_APP.state.workspace.user);
+    OJ_APP.openModal('Menu', `
       <div class="ig-menu-list">
-        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_PWA.triggerInstall()"><span>Download OJ App (Android)</span><span>↓</span></button>
-        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_STORE.go('profile')"><span>My Account / Sign In</span><span>→</span></button>
-        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_STORE.go('user-profile',{handle:'oj'})"><span>Official @oj Company Page</span><span>→</span></button>
-        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_STORE.go('businesses')"><span>All OJ Businesses</span><span>→</span></button>
-        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_APP.navigate('staff-login')"><span>Staff Login</span><span>→</span></button>
-        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_APP.navigate('founder-login')"><span>Founder Login</span><span>→</span></button>
+        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_PWA.triggerInstall()"><span>Install OJ Android App</span><span>↓</span></button>
+        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_STORE.go('businesses')"><span>OJ Businesses</span><span>→</span></button>
+        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_STORE.go('user-profile',{handle:'oj'})"><span>About OJ</span><span>→</span></button>
+        <button class="ig-menu-item" onclick="OJ_APP.closeModal();OJ_STORE.go('profile')"><span>${loggedIn ? 'My Account & Dashboard' : 'Sign In'}</span><span>→</span></button>
       </div>`, [{ label: 'Close', className: 'btn-ghost', onClick: () => OJ_APP.closeModal() }], 'modal-sm');
   }
 };

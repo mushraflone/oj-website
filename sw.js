@@ -3,7 +3,7 @@
  * Network-first for HTML/CSS/JS so updates appear immediately on a single normal reload,
  * falling back cleanly to cache when offline.
  */
-const OJ_CACHE_NAME = 'oj-pwa-v2.1.0';
+const OJ_CACHE_NAME = 'oj-pwa-v2.2.0';
 const STATIC_ASSETS = [
   './',
   './index.html',

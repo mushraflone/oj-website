@@ -158,6 +158,40 @@ window.OJ_APP = {
     });
   },
 
+  /**
+   * Compress mobile camera/gallery photos cleanly before upload (max 1400px JPEG ~150-250KB).
+   * Makes phone uploads fast over 4G and conserves Google Drive storage.
+   */
+  compressImageFile(file, maxSide = 1400, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      if (!file || !String(file.type || '').startsWith('image/')) {
+        return this.readFileAsBase64(file).then(b => resolve({ base64: b, name: file.name, mime: file.type })).catch(reject);
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read image'));
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onerror = () => resolve({ base64: ev.target.result, name: file.name, mime: file.type || 'image/jpeg' });
+        img.onload = () => {
+          let w = img.width, h = img.height;
+          if (w > maxSide || h > maxSide) {
+            if (w >= h) { h = Math.round((h * maxSide) / w); w = maxSide; }
+            else { w = Math.round((w * maxSide) / h); h = maxSide; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          resolve({ base64: dataUrl, name: file.name.replace(/\.[^.]+$/, '.jpg'), mime: 'image/jpeg' });
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  },
+
   async init() {
     window.OJ_PWA.init();
     window.addEventListener('hashchange', () => this.syncFromHash());
@@ -276,8 +310,8 @@ window.OJ_APP = {
         this.state.view = 'dashboard';
         this.state.activeModule = h.split('/')[1] || 'overview';
       }
-    } else if (['staff-login', 'founder-login'].includes(h)) {
-      this.state.view = h;
+    } else if (['staff-login', 'founder-login', 'login'].includes(h)) {
+      this.state.view = h === 'founder-login' ? 'founder-login' : 'staff-login';
     } else if (window.OJ_STORE && window.OJ_STORE.parseHashRoute(h)) {
       this.state.view = 'store';
     } else {
@@ -776,7 +810,8 @@ window.OJ_APP = {
     const isFounder = portal === 'founder';
     const hasFounder = !!(this.state.publicData && this.state.publicData.hasFounder);
 
-    if (isFounder && !hasFounder) {
+    const isSetup = !!(portal === 'founder' && !hasFounder);
+    if (isSetup) {
       return `
         <div class="auth-wrapper">
           <div class="auth-card">
@@ -799,18 +834,16 @@ window.OJ_APP = {
     return `
       <div class="auth-wrapper">
         <div class="auth-card">
-          <span class="badge ${isFounder ? 'badge-gold' : 'badge-emerald'} mb-1">${isFounder ? 'Founder / Owner Portal' : 'Employee / Staff Portal'}</span>
-          <h2 class="mt-0 mb-1">${isFounder ? 'Founder Login' : 'Staff Login'}</h2>
-          <p class="text-muted" style="font-size:0.85rem;">${isFounder ? 'Complete administrative authority across OJ.' : 'Access only the modules authorised by the Founder.'}</p>
-          <form onsubmit="OJ_APP.handleLogin(event, '${portal}')">
+          <h2 class="mt-0 mb-1">Sign In to OJ</h2>
+          <p class="text-muted" style="font-size:0.85rem;">Enter your username and password — your account type (Founder, HOD, Manager, or Staff) is detected automatically.</p>
+          <form onsubmit="OJ_APP.handleLogin(event, 'auto')">
             <div class="form-group"><label class="form-label">Username</label><input class="form-control" name="username" required autocomplete="username"></div>
             <div class="form-group"><label class="form-label">Password</label><input class="form-control" type="password" name="password" required autocomplete="current-password"></div>
-            <button class="btn ${isFounder ? 'btn-primary' : 'btn-emerald'} w-full mt-1" type="submit">Sign In Securely</button>
+            <button class="btn btn-primary w-full mt-1" type="submit">Sign In</button>
           </form>
-          ${!isFounder && !hasFounder ? `<div class="notice notice-gold mt-2">Founder account has not been initialized yet. Visit <strong>Founder Login</strong> first to create staff accounts.</div>` : ''}
+          ${!hasFounder ? `<div class="notice mt-2">First-time setup? <a href="javascript:void(0)" onclick="OJ_APP.navigate('founder-login')" style="color:#7dd3fc;font-weight:600;">Initialize Founder Account →</a></div>` : ''}
           <div class="flex justify-between mt-2">
-            <button class="btn btn-ghost btn-sm" onclick="OJ_APP.navigate('home')">← Website</button>
-            <button class="btn btn-ghost btn-sm" onclick="OJ_APP.navigate('${isFounder ? 'staff-login' : 'founder-login'}')">${isFounder ? 'Staff Login →' : 'Founder Login →'}</button>
+            <button class="btn btn-ghost btn-sm" onclick="OJ_APP.navigate('home')">← Back to OJ</button>
           </div>
         </div>
       </div>`;
