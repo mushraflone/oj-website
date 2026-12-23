@@ -1,0 +1,55 @@
+{
+  "name": "OJ — Orb Nexus JobNst",
+  "short_name": "OJ",
+  "description": "Global Network Which provides an employment like of NST feel of home, soft and smooth.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b1120",
+  "theme_color": "#0f172a",
+  "lang": "en",
+  "categories": ["business", "productivity"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icons/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Departments",
+      "short_name": "Departments",
+      "url": "./index.html#departments"
+    },
+    {
+      "name": "Staff Login",
+      "short_name": "Staff",
+      "url": "./index.html#staff-login"
+    },
+    {
+      "name": "Founder Login",
+      "short_name": "Founder",
+      "url": "./index.html#founder-login"
+    }
+  ]
+}
