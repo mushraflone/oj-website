@@ -300,7 +300,9 @@ window.OJ_API = {
           id: x['Post ID'], handle: x['Handle'], profileName: x['Profile Name'], title: x['Title'], caption: x['Caption'],
           images: (() => { try { return JSON.parse(x['Images JSON'] || '[]'); } catch (e) { return []; } })(),
           tags: x['Tags'] || '', location: x['Location'] || '', catalogueLink: x['Catalogue Link'] || '',
-          instagramLink: x['Instagram Link'] || '', priceLabel: x['Price Label'] || '', whatsappNumber: x['WhatsApp Number'] || '',
+          instagramLink: x['Instagram Link'] || '', priceLabel: x['Price Label'] || '',
+          attributes: (() => { try { return JSON.parse(x['Attributes JSON'] || '[]'); } catch (e) { return []; } })(),
+          whatsappNumber: x['WhatsApp Number'] || '',
           isFeatured: x['Is Featured'] === 'TRUE', createdAt: x['Created At'] || ''
         })).reverse(),
         departments: db.departments.filter(d => d['Status'] !== 'Inactive').map(d => ({
@@ -803,6 +805,7 @@ window.OJ_API = {
         'Title': p.title, 'Caption': p.caption || '', 'Images JSON': JSON.stringify(imgs),
         'Tags': p.tags || '', 'Location': p.location || '', 'Catalogue Link': p.catalogueLink || '',
         'Instagram Link': p.instagramLink || '', 'Price Label': p.priceLabel || '',
+        'Attributes JSON': typeof p.attributes === 'string' ? p.attributes : JSON.stringify(p.attributes || []),
         'WhatsApp Number': p.whatsappNumber || '', 'Status': p.status || 'Published',
         'Is Featured': p.isFeatured ? 'TRUE' : 'FALSE', 'Updated At': now
       };

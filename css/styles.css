@@ -433,7 +433,17 @@ details.ig-collapse summary { cursor: pointer; font-weight: 700; font-size: 0.9r
 }
 .topbar-title { font-size: 1.04rem; font-weight: 700; margin: 0; }
 .content-body { padding: 1.35rem; flex: 1; }
-.mobile-menu-btn { display: none; background: #141416; border: 1px solid #262626; color: #f5f5f5; width: 38px; height: 38px; border-radius: 9px; font-size: 1.1rem; cursor: pointer; align-items: center; justify-content: center; }
+.mobile-menu-btn, .ig-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #141416; border: 1px solid #262626; color: #f5f5f5;
+  width: 36px; height: 36px; border-radius: 9px; font-size: 1.08rem;
+  cursor: pointer; transition: background 0.14s ease, border-color 0.14s ease;
+}
+.mobile-menu-btn { display: none; width: 38px; height: 38px; }
+.mobile-menu-btn:hover, .ig-icon-btn:hover { background: #262629; border-color: #363636; color: #ffffff; }
+.attr-grid { display: flex; flex-wrap: wrap; gap: 0.42rem; margin: 0.5rem 0 0.7rem; }
+.attr-pill { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.28rem 0.62rem; border-radius: 7px; background: #161618; border: 1px solid #2b2b2e; font-size: 0.76rem; color: #e5e5e5; }
+.attr-pill span { color: #8c8c8c; font-weight: 500; }
 
 .stat-card { background: #0e0e0f; border: 1px solid #262626; border-radius: var(--radius-md); padding: 1.1rem 1.15rem; }
 .stat-label { font-size: 0.76rem; color: var(--text-secondary); font-weight: 500; }

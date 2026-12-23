@@ -342,6 +342,9 @@ window.OJ_MGMT = {
     const svcs = ws.services || [];
     let existingUrls = [];
     try { existingUrls = JSON.parse(p['Images JSON'] || '[]'); } catch (e) {}
+    let existingAttrs = [];
+    try { existingAttrs = JSON.parse(p['Attributes JSON'] || '[]'); } catch (e) {}
+    const attrText = Array.isArray(existingAttrs) ? existingAttrs.map(a => `${a.key}: ${a.value}`).join('\n') : '';
 
     OJ_APP.openModal(postId ? 'Edit Post' : 'Publish New Post (Carousel Gallery)', `
       <form id="post-studio-form">
@@ -360,6 +363,7 @@ window.OJ_MGMT = {
           <div class="form-group full"><label class="form-label">Caption / Details</label><textarea class="form-control" name="caption">${OJ_APP.esc(p['Caption'] || '')}</textarea></div>
           <div class="form-group"><label class="form-label">Tags (comma-separated)</label><input class="form-control" name="tags" value="${OJ_APP.esc(p['Tags'] || '')}" placeholder="print, banner, design"></div>
           <div class="form-group"><label class="form-label">Price Label (optional)</label><input class="form-control" name="priceLabel" value="${OJ_APP.esc(p['Price Label'] || '')}" placeholder="e.g., Starting ₹99"></div>
+          <div class="form-group full"><label class="form-label">Product Attributes (one per line, <code>Name: Value</code>)</label><textarea class="form-control" name="attributes" placeholder="Size: M, L, XL&#10;Color: Black, White&#10;Material: Flex / Vinyl&#10;Delivery: Same Day">${OJ_APP.esc(attrText)}</textarea></div>
           <div class="form-group"><label class="form-label">Catalogue PDF Link (optional)</label><input class="form-control" name="catalogueLink" value="${OJ_APP.esc(p['Catalogue Link'] || '')}"></div>
           <div class="form-group"><label class="form-label">Instagram Reels Link (optional)</label><input class="form-control" name="instagramLink" value="${OJ_APP.esc(p['Instagram Link'] || '')}"></div>
           <div class="form-group full"><label class="form-label">Upload Photos (Select 1 or multiple for Carousel)</label><input class="form-control" type="file" name="files" accept="image/*" multiple></div>
@@ -382,11 +386,17 @@ window.OJ_MGMT = {
         const selOpt = f.handle.options[f.handle.selectedIndex];
         const profileName = selOpt ? selOpt.text.split('—')[1]?.trim() || selOpt.text : f.handle.value;
         OJ_APP.setLoading(true);
+        const attrs = (f.attributes ? f.attributes.value : '').split('\n').map(line => {
+          const i = line.indexOf(':');
+          if (i === -1) return null;
+          return { key: line.slice(0, i).trim(), value: line.slice(i + 1).trim() };
+        }).filter(a => a && a.key && a.value);
         try {
           const res = await OJ_API.call('posts.save', {
             postId: postId || '', handle: f.handle.value, profileName,
             title: f.title.value, caption: f.caption.value, tags: f.tags.value,
             location: f.location.value, priceLabel: f.priceLabel.value,
+            attributes: attrs,
             catalogueLink: f.catalogueLink.value, instagramLink: f.instagramLink.value,
             whatsappNumber: f.whatsappNumber.value, status: f.status.value,
             imageUrls: urls, files
