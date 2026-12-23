@@ -204,21 +204,21 @@ button, input, select, textarea { font-family: inherit; }
   cursor: pointer;
 }
 .brand-logo {
-  width: 52px;
-  height: 52px;
-  border-radius: 14px;
+  width: 48px;
+  height: 48px;
+  border-radius: 0;
   object-fit: contain;
   object-position: center;
-  padding: 2px;
-  border: 1px solid rgba(56, 189, 248, 0.24);
-  background: #060913;
-  box-shadow: 0 0 18px rgba(56, 189, 248, 0.16), 0 0 28px rgba(139, 92, 246, 0.14);
+  padding: 0;
+  border: none;
+  background: transparent;
+  filter: drop-shadow(0 0 12px rgba(34, 211, 238, 0.34)) drop-shadow(0 0 20px rgba(124, 58, 237, 0.24));
   flex-shrink: 0;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition: transform 0.22s ease, filter 0.22s ease;
 }
 .brand:hover .brand-logo {
-  transform: scale(1.04);
-  box-shadow: 0 0 22px rgba(34, 211, 238, 0.28), 0 0 34px rgba(139, 92, 246, 0.22);
+  transform: scale(1.07);
+  filter: drop-shadow(0 0 16px rgba(34, 211, 238, 0.5)) drop-shadow(0 0 28px rgba(124, 58, 237, 0.36));
 }
 .brand-text strong {
   display: block;

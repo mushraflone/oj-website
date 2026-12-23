@@ -245,7 +245,7 @@ window.OJ_MGMT = {
       <div id="cms-images" class="hidden">
         <div class="notice notice-blue flex justify-between items-center flex-wrap gap-2">
           <div>
-            <strong>Auto-Sync from Google Drive Folders:</strong> Upload images directly inside <code>OJ MANAGEMENT SYSTEM/Website Assets/</code> (<em>Company Logo</em>, <em>Homepage Images</em>, <em>Department Images</em>, <em>Service Images</em>, or <em>Gallery</em>), then click Sync — new images are automatically made public and added to your website!
+            <strong>Smart Auto-Sync from Google Drive:</strong> Drop images in <code>OJ MANAGEMENT SYSTEM/Website Assets/</code> (named after the department/service, e.g., <code>OJ Print Studio.jpg</code> or <code>NST Department.png</code>) and catalogue PDFs in <code>Department Files/</code> (e.g., <code>OJ Print Studio Catalogue.pdf</code>). Click Sync to auto-assign them to the exact right cards!
           </div>
           <button type="button" class="btn btn-emerald btn-sm" onclick="OJ_MGMT.syncImagesFromDrive()">🔄 Sync from Google Drive</button>
         </div>
@@ -346,7 +346,8 @@ window.OJ_MGMT = {
       if (!res.ok) return OJ_APP.toast(res.error || 'Drive sync failed.', 'error');
       await OJ_APP.refreshWorkspace();
       await OJ_APP.loadPublicData();
-      OJ_APP.toast(`Synced ${res.addedCount || 0} new image(s) from Google Drive (${res.skippedCount || 0} already linked).`, 'success');
+      const allocInfo = res.allocatedCount ? ` | Auto-allocated: ${res.allocatedCount}` : '';
+      OJ_APP.toast(`Synced ${res.addedCount || 0} new image(s)${allocInfo} (${res.skippedCount || 0} already linked).`, 'success');
       OJ_APP.render();
     } catch (e) {
       OJ_APP.toast(e.message, 'error');
