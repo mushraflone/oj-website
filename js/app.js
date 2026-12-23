@@ -904,7 +904,7 @@ window.OJ_APP = {
         <aside class="sidebar" id="oj-sidebar">
           <div class="sidebar-header">
             <div class="brand" onclick="OJ_APP.navigate('home')">
-              <img class="brand-logo" style="width:36px;height:36px;" src="${this.esc(this.getContent('logo_url', '') || './icons/logo.svg')}" alt="OJ" onerror="this.src='./icons/logo.svg'">
+              <img class="brand-logo" style="width:48px;height:48px;" src="${this.esc(this.getContent('logo_url', '') || './icons/logo.svg')}" alt="OJ" onerror="this.src='./icons/logo.svg'">
               <div class="brand-text">
                 <strong>OJ Portal</strong>
                 <span>${this.esc(u.roleName || u.roleCode)}</span>

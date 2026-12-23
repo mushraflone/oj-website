@@ -68,7 +68,7 @@ window.OJ_CORE = {
       document.getElementById('ov-chart-monthly'),
       monthly.map(x => x.month),
       [
-        { name: 'Invoices', color: '#f5b942', values: monthly.map(x => x.invoices) },
+        { name: 'Invoices', color: '#38bdf8', values: monthly.map(x => x.invoices) },
         { name: 'Expenses', color: '#fb7185', values: monthly.map(x => x.expenses) },
         { name: 'Assets', color: '#34d399', values: monthly.map(x => x.assets) }
       ]

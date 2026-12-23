@@ -70,7 +70,7 @@ window.OJ_CHARTS = {
       return;
     }
     const maxVal = Math.max(...items.map(i => Number(i.value) || 0), 1);
-    const barColor = color || '#f5b942';
+    const barColor = color || '#38bdf8';
     container.innerHTML = items.map(it => {
       const pct = Math.max(2, Math.round(((Number(it.value) || 0) / maxVal) * 100));
       return `<div style="margin-bottom:0.75rem;">
