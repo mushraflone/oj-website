@@ -299,17 +299,21 @@ window.OJ_APP = {
 
     // Use the clean Instagram-style public storefront for all public browsing views
     if (window.OJ_STORE && ['home', 'about', 'departments', 'services', 'service-detail', 'gallery', 'contact'].includes(this.state.view)) {
-      if (this.state.view === 'about' || this.state.view === 'contact') window.OJ_STORE.state.tab = 'about';
-      else if (this.state.view === 'gallery') window.OJ_STORE.state.tab = 'media';
-      else window.OJ_STORE.state.tab = 'grid';
+      // Only sync tab from route when view actually changes (prevents overwriting in-page tab clicks!)
+      if (window.OJ_STORE._lastRouteView !== this.state.view) {
+        window.OJ_STORE._lastRouteView = this.state.view;
+        if (this.state.view === 'about' || this.state.view === 'contact') window.OJ_STORE.state.tab = 'about';
+        else if (this.state.view === 'gallery') window.OJ_STORE.state.tab = 'media';
+        else if (this.state.view === 'services' || this.state.view === 'departments') window.OJ_STORE.state.tab = 'grid';
+      }
       window.OJ_STORE.renderShell(root);
       if (this.state.view === 'service-detail' && this.state.serviceSlug) {
-        const { businessItems } = window.OJ_STORE.buildFeedItems();
-        const found = businessItems.find(b => b.slug === this.state.serviceSlug);
+        const { allPosts } = window.OJ_STORE.buildFeedItems();
+        const found = allPosts.find(b => b.slug === this.state.serviceSlug);
         if (found) {
           window.OJ_STORE._lastMap = window.OJ_STORE._lastMap || {};
-          window.OJ_STORE._lastMap['service:' + found.id] = found;
-          window.OJ_STORE.openPostModal('service:' + found.id);
+          window.OJ_STORE._lastMap[found.kind + ':' + found.id] = found;
+          window.OJ_STORE.openPostModal(found.kind + ':' + found.id);
         }
       }
       return;

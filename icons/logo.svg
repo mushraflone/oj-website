@@ -1,31 +1,34 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="OJ — Orb Nexus JobNst">
   <defs>
-    <linearGradient id="ojOrb" x1="12%" y1="10%" x2="88%" y2="90%">
+    <!-- Faithful Cyan -> Royal Blue -> Deep Violet gradient matching uploaded OJ orb -->
+    <linearGradient id="ojOrbGrad" x1="18%" y1="10%" x2="84%" y2="92%">
       <stop offset="0%" stop-color="#22d3ee"/>
-      <stop offset="48%" stop-color="#3b82f6"/>
-      <stop offset="100%" stop-color="#7c3aed"/>
+      <stop offset="42%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#6d28d9"/>
     </linearGradient>
-    <radialGradient id="ojShine" cx="32%" cy="26%" r="58%">
-      <stop offset="0%" stop-color="#a5f3fc" stop-opacity="0.55"/>
-      <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#4c1d95" stop-opacity="0.22"/>
+    <radialGradient id="ojGloss" cx="28%" cy="22%" r="62%">
+      <stop offset="0%" stop-color="#67e8f9" stop-opacity="0.65"/>
+      <stop offset="45%" stop-color="#38bdf8" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#4c1d95" stop-opacity="0"/>
     </radialGradient>
-    <filter id="ojGlow" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="4" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
+    <clipPath id="ojOrbClip">
+      <path d="M64 12 C90 12 106 24 111 21 C116 18 119 23 116 29 C112 36 116 50 116 64 C116 93 93 116 64 116 C35 116 12 93 12 64 C12 35 35 12 64 12 Z"/>
+    </clipPath>
   </defs>
-  <!-- Pure borderless glowing orb (no outer square or oval box) -->
-  <circle cx="64" cy="64" r="50" fill="url(#ojOrb)" opacity="0.24" filter="url(#ojGlow)"/>
-  <circle cx="64" cy="64" r="46" fill="url(#ojOrb)"/>
-  <circle cx="64" cy="64" r="46" fill="url(#ojShine)"/>
-  <!-- Orbit notch accent -->
-  <path d="M98 30 L108 26 L104 36 Z" fill="#818cf8" opacity="0.95"/>
-  <!-- Bold OJ monogram cut-out style matching uploaded orb logo -->
-  <circle cx="46" cy="64" r="15.5" fill="none" stroke="#060913" stroke-width="7.5"/>
-  <path d="M77 44 L77 73 C77 82 70 86 62 85" fill="none" stroke="#060913" stroke-width="7.5" stroke-linecap="round"/>
-  <path d="M68 44 L86 44" fill="none" stroke="#060913" stroke-width="6.5" stroke-linecap="round"/>
+
+  <!-- Main organic orb with top-right droplet nub -->
+  <path d="M64 12 C86 12 103 22 109 21 C114 20 119 24 116 30 C112 37 116 50 116 64 C116 93 93 116 64 116 C35 116 12 93 12 64 C12 35 35 12 64 12 Z" fill="url(#ojOrbGrad)"/>
+
+  <!-- Subtle curved glossy inner wave highlight -->
+  <g clip-path="url(#ojOrbClip)">
+    <path d="M10 72 C24 38 66 20 118 32 L118 120 L10 120 Z" fill="#1e3a8a" opacity="0.22"/>
+    <ellipse cx="42" cy="28" rx="36" ry="22" fill="url(#ojGloss)"/>
+    <path d="M16 92 C42 74 80 78 118 96 L118 124 L10 124 Z" fill="#5b21b6" opacity="0.34"/>
+  </g>
+
+  <!-- Pure crisp white O monogram (left) -->
+  <circle cx="44" cy="64" r="20.5" fill="none" stroke="#ffffff" stroke-width="11.5"/>
+
+  <!-- Pure crisp white J monogram (right, flat top, curved hook tucking cleanly under O) -->
+  <path d="M87 34 L87 72 C87 86.5 76 93 64 90" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="butt" stroke-linejoin="round"/>
 </svg>

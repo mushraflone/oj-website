@@ -3,7 +3,7 @@
  * Handles static precaching, offline fallback, network-first API requests,
  * and smooth update notifications.
  */
-const OJ_CACHE_NAME = 'oj-pwa-v1.4.0';
+const OJ_CACHE_NAME = 'oj-pwa-v1.5.0';
 const STATIC_ASSETS = [
   './',
   './index.html',

@@ -268,6 +268,7 @@ window.OJ_MGMT = {
               <div class="form-group"><label class="form-label">OR Direct Image URL</label><input class="form-control" name="imageUrl" placeholder="https://..."></div>
               <div class="form-group"><label class="form-label">Alt Text</label><input class="form-control" name="altText"></div>
               <div class="form-group full"><label class="form-label">Tags (comma-separated, e.g., print, banner, ojhome, travel)</label><input class="form-control" name="tags" placeholder="Auto-filled on Drive sync or type custom tags"></div>
+              <div class="form-group full"><label class="form-label">Location (city / district / state, e.g., Jammu & Kashmir, Srinagar, Global)</label><input class="form-control" name="location" placeholder="Used for Near Me & location filtering"></div>
             </div>
             <button type="button" class="btn btn-primary" onclick="OJ_MGMT.uploadWebsiteImage()">Add Image to Website</button>
           </form>
@@ -332,6 +333,7 @@ window.OJ_MGMT = {
       category: f.category.value, title: f.title.value, altText: f.altText.value,
       sortOrder: Number(f.sortOrder.value) || 1, imageUrl: OJ_APP.normalizeImgUrl(f.imageUrl.value.trim()),
       tags: f.tags ? f.tags.value.trim() : '',
+      location: f.location ? f.location.value.trim() : '',
       base64, fileName, mimeType
     });
     if (!res.ok) return OJ_APP.toast(res.error, 'error');
@@ -383,6 +385,7 @@ window.OJ_MGMT = {
           <div class="form-group"><label class="form-label">Instagram Reels Link</label><input class="form-control" name="instagramLink" value="${OJ_APP.esc(s['Instagram Link'] || '')}" placeholder="https://instagram.com/..."></div>
           <div class="form-group full"><label class="form-label">Prefilled WhatsApp Message</label><input class="form-control" name="whatsappMessage" value="${OJ_APP.esc(s['WhatsApp Message'] || '')}"></div>
           <div class="form-group full"><label class="form-label">Search Tags (comma-separated, e.g., print, flex, poster, tiffin)</label><input class="form-control" name="tags" value="${OJ_APP.esc(s['Tags'] || '')}" placeholder="print, banner, design"></div>
+          <div class="form-group full"><label class="form-label">Location (city / district / state, e.g., Jammu & Kashmir, Global)</label><input class="form-control" name="location" value="${OJ_APP.esc(s['Location'] || '')}" placeholder="Leave blank for All Locations"></div>
         </div>
       </form>`, [
       { label: 'Cancel', className: 'btn-secondary', onClick: () => OJ_APP.closeModal() },
@@ -395,6 +398,7 @@ window.OJ_MGMT = {
           imageUrl: f.imageUrl.value, catalogueLink: f.catalogueLink.value,
           instagramLink: f.instagramLink.value, whatsappMessage: f.whatsappMessage.value,
           tags: f.tags ? f.tags.value.trim() : '',
+          location: f.location ? f.location.value.trim() : '',
           isFeatured: String(s['Is Featured']).toUpperCase() === 'TRUE'
         });
         if (!res.ok) return OJ_APP.toast(res.error, 'error');
